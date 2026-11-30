@@ -448,6 +448,9 @@ class PartyServer:
 
         # Initialize queues
         self.action_queue = ActionQueue(campaign_dir)
+        # Public dice, kept so a phone that was asleep or reconnecting still gets them
+        from .rolls import RollLog
+        self.roll_log = RollLog(campaign_dir)
         self.response_queue = ResponseQueue(
             campaign_dir,
             on_push=self._on_response_pushed,
@@ -1206,6 +1209,19 @@ This page is for the DM to verify the server is running.</p></body></html>"""
             pass
         return player_id
 
+    def broadcast_rolls(self, rolls: list[dict]) -> Optional[dict]:
+        """Log public rolls and send them to every connected phone (thread-safe).
+
+        Phones that are not connected get them from the log on their next
+        history request. Returns the logged message, or None if there was nothing to send.
+        """
+        message = self.roll_log.record(rolls)
+        if message is None:
+            return None
+        if self._loop is not None and not self._loop.is_closed():
+            asyncio.run_coroutine_threadsafe(self.connection_manager.broadcast(message), self._loop)
+        return message
+
     async def websocket_endpoint(self, websocket: WebSocket) -> None:
         """
         Handle WebSocket connections for real-time updates.
@@ -1322,6 +1338,8 @@ This page is for the DM to verify the server is running.</p></body></html>"""
             await self.connection_manager.handle_reconnect(
                 player_id, since, self.response_queue, self.permission_resolver
             )
+            for rolls_msg in self.roll_log.since(since):
+                await self.connection_manager.send_to_player(player_id, rolls_msg)
             await self._replay_actions(player_id)
         else:
             logger.debug(f"Unknown WebSocket message type: {msg_type}")

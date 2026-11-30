@@ -13,6 +13,9 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from dm20_protocol.party.rolls import RollLog
+from dm20_protocol.party.server import PartyServer
+
 from dm20_protocol import campaign_files, main
 from dm20_protocol.models import AbilityScore, Character, CharacterClass, Item, NPC, Quest, Race
 from dm20_protocol.party import timing
@@ -66,8 +69,9 @@ def _campaign_dir(storage):
 def _server(storage, loop=None):
     campaign_dir = _campaign_dir(storage)
     ids = [c.id for c in storage.list_characters_detailed()]
-    return SimpleNamespace(
+    server = SimpleNamespace(
         campaign_dir=campaign_dir,
+        roll_log=RollLog(campaign_dir),
         response_queue=ResponseQueue(campaign_dir),
         action_queue=ActionQueue(campaign_dir),
         language_prefs=SimpleNamespace(get=lambda pid: "en"),
@@ -78,6 +82,8 @@ def _server(storage, loop=None):
         mark_dm_active=lambda: None,
         _loop=loop,
     )
+    server.broadcast_rolls = lambda rolls: PartyServer.broadcast_rolls(server, rolls)
+    return server
 
 
 def _call(tool, server, storage, **kwargs):
@@ -115,6 +121,9 @@ def test_rolls_are_shown_on_phones_unless_hidden(store):
     assert [r["label"] for r in rolls] == ["Tansy Deception check"]
     assert rolls[0]["dice"] == "1d20+3" and isinstance(rolls[0]["total"], int)
     assert sent[0]["type"] == "rolls"
+    assert sent[0]["id"].startswith("roll_") and sent[0]["timestamp"].endswith("Z")
+    # Logged, so a phone that was asleep gets it on its next history request
+    assert [m["id"] for m in server.roll_log.since("")] == [sent[0]["id"]]
 
 
 def test_roll_works_when_party_mode_is_off(store):

@@ -56,7 +56,7 @@ For **every player action**, follow this sequence.
 - **NPC reaction?** Consult attitude, faction and knowledge. NPCs know only what they witnessed.
 
 ### 3. Execute
-- `roll_dice` for checks and saves (labelled). Every roll appears on the players' phones the moment it is made (label, dice, total), so label it the way the table should read it. Pass `hidden: true` for a roll the table must not know happened: a secret check behind a whisper, an enemy's Stealth, a random table. When one moment needs several independent rolls, make them in one call with `rolls` (a list of `{"dice", "label", "advantage"}`), never one call each. A roll that depends on another's result (damage after a hit, a held failure) waits for its own call. `combat_action` for attacks where possible (it resolves hit vs AC, damage, resistances and concentration in code).
+- `roll_dice` for checks and saves (labelled). Every roll appears on the players' phones the moment it is made (label, dice, total), so label it the way the table should read it. Pass `hidden: true` for a roll the table must not know happened: a secret check behind a whisper, an enemy's Stealth, a random table. When one moment needs several independent rolls, make them in one call with `rolls` (a list of `{"dice", "label", "advantage"}`), never one call each. A roll that depends on another's result (damage after a hit, a held failure) waits for its own call. `combat_action` for attacks between two characters on the campaign's sheet (it resolves hit vs AC, damage, resistances and concentration in code, and shows the dice on the phones). Monsters from `get_monster_info` aren't on the sheet, so their attacks and attacks on them use `roll_dice`. Write dice as dice and numbers joined by + or -, e.g. `1d20+5` or `2d6+1d4+3`; anything else is refused.
 - `get_monster_info` returns the whole stat block, with a save bonus for every ability: use those, never assume +0.
 - `search_rules` / `get_spell_info` / `get_monster_info` / `get_class_info` / `get_race_info` when unsure.
 - `start_combat` / `next_turn` / `end_combat` for combat state.
@@ -126,7 +126,7 @@ Track each PC's last scene in `update_game_state` notes. A PC who hasn't acted i
 3. **Enemy turns**: decide tactically, roll in the open, narrate briefly.
 
 ### Attacks
-1. Prefer `combat_action`; otherwise `roll_dice` 1d20 + modifier, then damage on a hit (labelled). Announce advantage or disadvantage first.
+1. Use `combat_action` when attacker and target are both characters on the sheet; otherwise `roll_dice` 1d20 + modifier, then damage on a hit (labelled). Announce advantage or disadvantage first.
 2. **Reactions:** before applying any enemy attack, save or move a PC could react to (Shield, Cutting Words, opportunity attacks), ask the player with the bare totals and hold the result. Never decide a reaction for them and never treat it as declined; keep it open however long it takes.
 3. Apply with `update_character` / `bulk_update_characters`, then narrate.
 4. Spend limited-use features (Bardic Inspiration, Second Wind, ...) with `use_feature` the moment they're used.

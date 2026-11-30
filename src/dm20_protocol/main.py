@@ -2434,6 +2434,7 @@ def combat_action(
                         output_lines.append(conc_result.detail)
 
             output_lines.append(_format_spell_save_result(spell_result))
+            _send_rolls_to_phones(_combat_rolls_for_phones(spell_result, "save"))
             output_lines.append(f"  {target_char.name}: {target_char.hit_points_current}/{target_char.hit_points_max} HP")
 
         # Persist changes
@@ -2469,6 +2470,7 @@ def combat_action(
         )
 
         output_lines = [_format_combat_result(result)]
+        _send_rolls_to_phones(_combat_rolls_for_phones(result, "attack"))
 
         # Apply damage to target
         if result.hit and result.damage > 0:
@@ -3607,26 +3609,57 @@ def validate_character_rules(
 # ----------------------------------------------------------------------
 # Utility Tools
 # ----------------------------------------------------------------------
+_DICE_TERM = re.compile(r"([+-]?)(\d*)d(\d+)|([+-]?)(\d+)")
+
+
+def _parse_dice(notation: str) -> tuple[list[tuple[int, int, int]], int] | None:
+    """'1d20+5+2', '2d6 + 1d4 - 1', 'd20' -> ([(sign, count, size), ...], flat modifier).
+
+    Returns None unless the whole expression is dice and numbers joined by + or -,
+    so nothing is silently dropped (before, '1d20 + 3' rolled a bare d20).
+    """
+    text = notation.replace(" ", "")
+    if not text:
+        return None
+    dice: list[tuple[int, int, int]] = []
+    flat = 0
+    pos = 0
+    while pos < len(text):
+        m = _DICE_TERM.match(text, pos)
+        if not m or m.end() == pos:
+            return None
+        if pos > 0 and not (m.group(1) or m.group(4)):
+            return None  # terms after the first need a sign
+        if m.group(3):
+            sign = -1 if m.group(1) == "-" else 1
+            count = int(m.group(2) or 1)
+            size = int(m.group(3))
+            if not (1 <= count <= 100) or size < 2 or size > 1000:
+                return None
+            dice.append((sign, count, size))
+        else:
+            flat += int(m.group(5)) * (-1 if m.group(4) == "-" else 1)
+        pos = m.end()
+    return (dice, flat) if dice else None
+
+
 def _roll_once(dice_notation: str, advantage: bool = False, disadvantage: bool = False, label: str = "") -> str:
     """Roll one dice expression and format the result line."""
     dice_notation = str(dice_notation).lower().strip()
-
-    # Parse dice notation (e.g., "1d20", "3d6+2", "2d8-1")
-    pattern = r'(\d+)d(\d+)([+-]\d+)?'
-    match = re.match(pattern, dice_notation)
-
-    if not match:
-        return f"Invalid dice notation: {dice_notation}"
-
-    num_dice = int(match.group(1))
-    die_size = int(match.group(2))
-    modifier = int(match.group(3)) if match.group(3) else 0
-
+    parsed = _parse_dice(dice_notation)
+    if parsed is None:
+        return (
+            f"Invalid dice notation: {dice_notation}. Use dice and numbers joined by + or -, "
+            "e.g. '1d20+5', '2d6+1d4+3'."
+        )
+    dice, modifier = parsed
+    shown = dice_notation.replace(" ", "")
     label_prefix = f"{label} — " if label else ""
+    modifier_text = f" {modifier:+d}" if modifier != 0 else ""
 
     # Roll dice
     if advantage or disadvantage:
-        if num_dice != 1 or die_size != 20:
+        if len(dice) != 1 or dice[0] != (1, 1, 20):
             return "Advantage/disadvantage only applies to single d20 rolls"
 
         roll1 = random.randint(1, 20)
@@ -3643,18 +3676,15 @@ def _roll_once(dice_notation: str, advantage: bool = False, disadvantage: bool =
             roll_text = f"Disadvantage: {roll1}, {roll2} (taking {result})"
 
         total = result + modifier
-        modifier_text = f" {modifier:+d}" if modifier != 0 else ""
+        return f"🎲 {label_prefix}**{shown}** {roll_text}{modifier_text} = **{total}**"
 
-        return f"🎲 {label_prefix}**{dice_notation}** {roll_text}{modifier_text} = **{total}**"
-    else:
-        rolls = [random.randint(1, die_size) for _ in range(num_dice)]
-        roll_sum = sum(rolls)
-        total = roll_sum + modifier
-
-        rolls_text = ", ".join(map(str, rolls)) if num_dice > 1 else str(rolls[0])
-        modifier_text = f" {modifier:+d}" if modifier != 0 else ""
-
-        return f"🎲 {label_prefix}**{dice_notation}** [{rolls_text}]{modifier_text} = **{total}**"
+    groups = []
+    total = modifier
+    for sign, count, size in dice:
+        rolls = [random.randint(1, size) for _ in range(count)]
+        total += sign * sum(rolls)
+        groups.append(("-" if sign < 0 else "") + "[" + ", ".join(map(str, rolls)) + "]")
+    return f"🎲 {label_prefix}**{shown}** {' '.join(groups)}{modifier_text} = **{total}**"
 
 
 @mcp.tool
@@ -3705,36 +3735,82 @@ _ROLL_LINE = re.compile(r"^🎲 (?:(?P<label>.*?) — )?\*\*(?P<dice>[^*]+)\*\* 
 
 
 def _show_rolls_on_phones(results: list[str]) -> None:
-    """Send finished rolls to the Party Mode feed at once, so players see the dice while the DM writes.
+    """Send finished roll_dice lines to the Party Mode feed, so players see the dice while the DM writes.
 
-    Only well-formed roll lines are sent (never an error text). Does nothing when Party
-    Mode is not running, and never raises: a roll must not fail because a phone is offline.
+    Only well-formed roll lines are sent (never an error text).
     """
+    rolls = []
+    for text in results:
+        match = _ROLL_LINE.match(text)
+        if match:
+            rolls.append({
+                "label": match.group("label") or "",
+                "dice": match.group("dice"),
+                "detail": match.group("detail"),
+                "total": int(match.group("total")),
+            })
+    _send_rolls_to_phones(rolls)
+
+
+def _send_rolls_to_phones(rolls: list[dict]) -> None:
+    """Log and broadcast public rolls ({label, dice, detail, total}) to Party Mode.
+
+    Logged rolls are replayed to phones that were asleep or reconnecting. Does nothing
+    when Party Mode is not running, and never raises: a roll must not fail because a
+    phone is offline.
+    """
+    if not rolls:
+        return
     try:
-        import asyncio as _asyncio
-        from datetime import datetime as _dt
         from .party.server import get_server_instance
 
         server = get_server_instance()
-        if server is None or not results:
+        if server is None:
             return
-        rolls = []
-        for text in results:
-            match = _ROLL_LINE.match(text)
-            if match:
-                rolls.append({
-                    "label": match.group("label") or "",
-                    "dice": match.group("dice"),
-                    "detail": match.group("detail"),
-                    "total": int(match.group("total")),
-                })
-        loop = getattr(server, "_loop", None)
-        if not rolls or loop is None or loop.is_closed():
-            return
-        message = {"type": "rolls", "rolls": rolls, "timestamp": _dt.now().isoformat()}
-        _asyncio.run_coroutine_threadsafe(server.connection_manager.broadcast(message), loop)
+        server.broadcast_rolls(rolls)
     except Exception as exc:
         logger.debug("Could not show rolls on phones: %s", exc)
+
+
+def _combat_rolls_for_phones(result, kind: str) -> list[dict]:
+    """The dice of a combat_action result, for the phones: totals only, never AC or DC."""
+    rolls = []
+    try:
+        d20 = ", ".join(str(r) for r in result.all_d20_rolls)
+        if kind == "attack":
+            adv = " (advantage)" if result.had_advantage else (" (disadvantage)" if result.had_disadvantage else "")
+            rolls.append({
+                "label": f"{result.attacker_name} attack on {result.target_name}",
+                "dice": "1d20" + (f"{result.attack_modifier:+d}" if result.attack_modifier else ""),
+                "detail": f"[{d20}]{adv}",
+                "total": int(result.attack_roll_total),
+            })
+            dice = list(getattr(result, "damage_dice_results", []) or [])
+            if result.hit and (dice or result.damage):
+                rolls.append({
+                    "label": f"{result.attacker_name} damage" + (" (critical)" if result.critical else ""),
+                    "dice": "damage",
+                    "detail": f"[{', '.join(str(d) for d in dice)}]" if dice else "",
+                    "total": int(result.damage),
+                })
+        else:
+            adv = " (advantage)" if result.had_advantage else (" (disadvantage)" if result.had_disadvantage else "")
+            rolls.append({
+                "label": f"{result.target_name} {str(result.save_ability).capitalize()} save",
+                "dice": "1d20" + (f"{result.save_modifier:+d}" if result.save_modifier else ""),
+                "detail": f"[{d20}]{adv}",
+                "total": int(result.save_roll_total),
+            })
+            if result.damage:
+                rolls.append({
+                    "label": f"{result.caster_name} damage",
+                    "dice": "damage",
+                    "detail": "",
+                    "total": int(result.damage),
+                })
+    except Exception as exc:  # never let the display break a combat action
+        logger.debug("Could not format combat rolls for phones: %s", exc)
+    return rolls
 
 @mcp.tool
 def calculate_experience(

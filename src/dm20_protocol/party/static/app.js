@@ -417,6 +417,11 @@
     function addRolls(msg) {
         var rolls = (msg && msg.rolls) || [];
         if (!rolls.length) return;
+        // Rolls are replayed on reconnect; show each batch once
+        if (msg.id) {
+            if (renderedMsgIds[msg.id]) return;
+            renderedMsgIds[msg.id] = true;
+        }
         var card = el('div', 'message message--rolls');
         rolls.forEach(function (r) {
             var row = el('div', 'roll',

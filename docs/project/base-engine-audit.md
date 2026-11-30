@@ -86,6 +86,12 @@ Fixes the four problems found in The Shell Game session (Xiaoxiannv to Bard 2, X
 - Tests: `tests/test_level_up_flow.py` (20 new, trimmed 2024 SRD Bard/Monk data in `tests/fixtures/srd_2024/`). Full suite: 5027 passed, 3 skipped, 6 failed — the known network/mock failures in `test_adventure_parser.py` and `test_ddb_fetcher.py` (voice tests excluded).
 - To fix the current characters after deploy: `sync_class_progression` for Xiongda (Focus Points) and Xiaoxiannv; `update_character add_skill_expertise` with Xiaoxiannv's two Expertise skills.
 
+### 2026-11-30 — Dice on phones, dice notation (branch `level-up-flow`)
+- **Rolls missing on phones:** rolls were broadcast only to phones connected at that second. A locked phone woken by the narrative's notification got the narrative (it is replayed) but never the dice. New `party/rolls.py` keeps every public roll in `party/rolls.jsonl` (id, UTC timestamp); a history request replays rolls after the phone's last-seen time, and the phone shows each batch once. Hidden rolls are never logged. Roll timestamps now use the same UTC format as narratives (they were server-local and unzoned).
+- **`combat_action` dice** now go to the phones too (attack total, damage, save total; never AC or DC). Note: it only works when attacker and target are both campaign characters, so monsters still go through `roll_dice`; the DM instructions now say so.
+- **Dice notation dropped terms silently:** `1d20 + 3` (with spaces) rolled a bare d20, `1d20+5+2` lost the +2, and `2d6+1d4` was read as 2d6+1. The parser now counts every term and refuses anything that isn't dice and numbers joined by + or -.
+- Tests: `tests/party/test_roll_replay.py` (12 new). Full suite: 5030 passed, 3 skipped, same 6 known network/mock failures.
+
 ## Alternatives considered
 - rpg-mcp (Mnehmos) — MIT, TypeScript; one-line npx install in Claude Desktop (`mnehmos.rpg.mcp@1.0.3`).
 - LoreKit (matluz1) — Apache-2.0, Python; clean rules-as-data design; no D&D 5e pack; GM agent via Claude Code.
