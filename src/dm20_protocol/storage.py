@@ -1333,21 +1333,73 @@ class DnDStorage:
         return self._current_campaign.sessions
 
     # Adventure Log / Events
+    #
+    # The log is one file shared by every campaign. Each event carries the campaign it
+    # happened in; reads only return the loaded campaign's events. Events logged before
+    # tagging (campaign None) are claimed by the first campaign whose characters, NPCs
+    # or locations they mention; untagged events that mention none are shown everywhere.
+
     def add_event(self, event: AdventureEvent) -> None:
-        """Add an event to the adventure log."""
+        """Add an event to the adventure log, tagged with the loaded campaign."""
         logger.info(f"➕ Adding event: '{event.title}' ({event.event_type})")
+        if event.campaign is None and self._current_campaign:
+            event.campaign = self._current_campaign.name
         self._events.append(event)
         self._save_events()
         logger.debug("✅ Event added and log saved.")
 
+    def import_events(self, events: list[AdventureEvent]) -> tuple[int, int]:
+        """Add events from another log (keeping ids and timestamps), tagged with the
+        loaded campaign. Returns (added, skipped as already present)."""
+        known = {e.id for e in self._events}
+        added = skipped = 0
+        for event in events:
+            if event.id in known:
+                skipped += 1
+                continue
+            if self._current_campaign:
+                event.campaign = self._current_campaign.name
+            self._events.append(event)
+            known.add(event.id)
+            added += 1
+        if added:
+            self._save_events()
+        return added, skipped
+
+    def _campaign_events(self) -> list[AdventureEvent]:
+        """Events of the loaded campaign (claiming matching untagged ones)."""
+        if not self._current_campaign:
+            return list(self._events)
+        name = self._current_campaign.name
+        names = {n.lower() for n in self._current_campaign.characters}
+        names |= {n.lower() for n in self._current_campaign.npcs}
+        names |= {n.lower() for n in getattr(self._current_campaign, "locations", {}) or {}}
+        claimed = False
+        result = []
+        for event in self._events:
+            if event.campaign is None:
+                mentioned = {c.lower() for c in event.characters_involved}
+                if event.location:
+                    mentioned.add(event.location.lower())
+                if mentioned & names:
+                    event.campaign = name
+                    claimed = True
+                else:
+                    result.append(event)  # untagged and unclaimed: shown everywhere
+                    continue
+            if event.campaign == name:
+                result.append(event)
+        if claimed:
+            self._save_events()
+        return result
+
     def get_events(self, limit: int | None = None, event_type: str | None = None) -> list[AdventureEvent]:
-        """Get adventure events, optionally filtered."""
-        events = self._events
+        """Get the loaded campaign's adventure events, newest first, optionally filtered."""
+        events = self._campaign_events()
 
         if event_type:
             events = [e for e in events if e.event_type == event_type]
 
-        # Sort by timestamp (newest first)
         events = sorted(events, key=lambda e: e.timestamp, reverse=True)
 
         if limit:
@@ -1356,10 +1408,10 @@ class DnDStorage:
         return events
 
     def search_events(self, query: str) -> list[AdventureEvent]:
-        """Search events by title or description."""
+        """Search the loaded campaign's events by title or description."""
         query_lower = query.lower()
         return [
-            event for event in self._events
+            event for event in self._campaign_events()
             if query_lower in event.title.lower() or query_lower in event.description.lower()
         ]
 

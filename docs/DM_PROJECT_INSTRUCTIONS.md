@@ -66,6 +66,7 @@ Update state **before** narrating. In a Party Mode session, put HP, conditions, 
 - `update_character` / `bulk_update_characters`: HP, conditions, features
 - `use_spell_slot`, `use_feature`: the moment a slot or limited feature is spent
 - `add_item_to_character`, `update_game_state`, `update_quest`, `add_event`, `create_npc`, `create_location`
+- `update_npc(add_note=...)` the moment an NPC promises something, makes a deal, sets a meeting or learns something that matters ("Session 2: will wait at the Wei back door at the hour of Zi to follow the Lady with the party"). Later sessions remember NPCs through these notes.
 
 ### 5. Narrate
 - Show outcomes through fiction, not numbers ("the arrow grazes your shoulder", not "you take 4 damage").
@@ -172,9 +173,9 @@ Use only the dm20-cloud tools for the game. If this chat is linked to my compute
 
 1. `start_service(project="dnd", service="dm20")`. It returns when the server answers, usually within a minute. If `ready` is false, wait half a minute and check with `list_services`.
 2. If the dm20-cloud tools are missing from this chat, say so and ask for a new chat: tools are loaded when a chat starts, and the server was not up yet.
-3. `session_start(campaign="<name>")`. One call loads the campaign and the 2024 SRD rulebook, and returns the secret arc (read it, use it, never show it: see Secrets), the last session note, the game state, every PC's sheet, the active quests, the names of the saved pictures and art assets, and Party Mode with each player's link. Don't call `load_campaign`, `load_rulebook`, `read_campaign_arc`, `get_sessions`, `get_game_state`, `list_characters`, `list_quests` or `start_party_mode` one by one. For a brand-new campaign, the arc must exist first (prep chat).
+3. `session_start(campaign="<name>")`. One call loads the campaign and the 2024 SRD rulebook, and returns the secret arc (read it, use it, never show it: see Secrets), the story so far (every session note, the key events and each NPC's notes), the game state, every PC's sheet, the active quests, the names of the saved pictures and art assets, and Party Mode with each player's link. Don't call `load_campaign`, `load_rulebook`, `read_campaign_arc`, `get_sessions`, `get_game_state`, `list_characters`, `list_quests` or `start_party_mode` one by one. For a brand-new campaign, the arc must exist first (prep chat).
 4. Give me each player's link from the result so I can pass them on. The links stay the same from session to session, so players can bookmark them. If a link has leaked, `party_refresh_token` replaces that one player's link.
-5. Give a brief "Previously..." recap from the session note, and set the scene: re-establish where each character is, and bring back active quests through the narration, not as a list.
+5. Read the whole story so far before you narrate: promises, meetings and plans from any earlier session still hold (an NPC who agreed to meet the party knows them when they arrive). Give a brief "Previously..." recap from the last session note, and set the scene: re-establish where each character is, and bring back active quests through the narration, not as a list.
 6. Set up pictures only when you first need to draw something new: load the `pxl-pixel-art` skill and `read_campaign_art` (see Pictures). Saved pictures need no setup.
 7. Send the opening scene, with an opening picture, to the phones with `party_push` (with `translations`) and in the chat.
 
@@ -280,7 +281,7 @@ A character made or levelled before counters were tracked: run `sync_class_progr
 ## Ending a session
 
 1. Before saving: level up if a milestone was hit, update the arc if the session changed it, and append any new art (`write_campaign_art` with `append=true`). Narrate a natural pause point.
-2. `session_end(session_number, title, summary, quests, game_state_notes, current_location, farewell)`. One call writes the session note (real story prose, loot inside the prose), the session-end event, the quest changes and the game state (each PC's position, open threads), sends the farewell to the phones, backs up the campaign and stops Party Mode. Check that it reports a pushed commit. If it warns that the backup failed, call `backup_campaigns` again before the next step.
+2. `session_end(session_number, title, summary, quests, game_state_notes, current_location, npc_notes, farewell)`. In `npc_notes`, add any promise, deal or plan an NPC made this session that isn't on their record yet, and in `game_state_notes` list every open thread with who, where and when. One call writes the session note (real story prose, loot inside the prose), the session-end event, the quest changes and the game state (each PC's position, open threads), sends the farewell to the phones, backs up the campaign and stops Party Mode. Check that it reports a pushed commit. If it warns that the backup failed, call `backup_campaigns` again before the next step.
 3. `stop_service(project="dnd", service="dm20")`.
 4. If I ask how the session ran, `party_timing` (before stopping the server) shows how long each moment took and how many tool calls it needed.
 
@@ -292,7 +293,7 @@ A chat slows down and loses detail as it gets long. After roughly 25 to 30 excha
 
 1. `session_end(..., stop_party=false)` with the story so far as the summary. It saves and backs up but leaves Party Mode running. Don't stop the server.
 2. Tell me to open a new chat in this project and say "resume".
-3. In the new chat, call `session_start()` with no campaign: it restarts nothing and returns the arc, the last note, the game state, the sheets and the saved pictures. Give a two-line recap and carry on from where we were.
+3. In the new chat, call `session_start()` with no campaign: it restarts nothing and returns the arc, the story so far, the game state, the sheets and the saved pictures. Give a two-line recap and carry on from where we were.
 
 ## Secrets
 

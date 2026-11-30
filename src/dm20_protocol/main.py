@@ -1805,6 +1805,63 @@ def get_npc(
     return result.content
 
 @mcp.tool
+def update_npc(
+    name_or_id: Annotated[str, Field(description="NPC name (a unique short name works)")],
+    add_note: Annotated[str | None, Field(description="A line to ADD to the NPC's notes, kept with what is there: a promise, a plan, what they now know. E.g. 'Session 2: will wait at the Wei back door at the hour of Zi to follow the Lady with the party.'")] = None,
+    notes: Annotated[str | None, Field(description="REPLACE the whole notes text (to tidy or remove resolved lines). Prefer add_note for new facts.")] = None,
+    attitude: Annotated[Literal["friendly", "neutral", "hostile", "unknown"] | None, Field(description="Attitude towards the party")] = None,
+    location: Annotated[str | None, Field(description="Where the NPC is now")] = None,
+    description: Annotated[str | None, Field(description="Public description")] = None,
+    bio: Annotated[str | None, Field(description="Private bio, including secrets")] = None,
+    occupation: Annotated[str | None, Field(description="Occupation")] = None,
+    relationships: Annotated[str | None, Field(description="JSON object merged into relationships: {\"Xiongda\": \"owes him a favour\"}. A null value removes one.")] = None,
+) -> str:
+    """Update an NPC: what they promised, know or want now, their attitude and where they are.
+
+    Record every promise, deal or standing plan the moment it is made (add_note), so a
+    later session remembers it. Nothing changes if an argument is invalid.
+    """
+    npc = storage.get_npc(name_or_id)
+    if not npc:
+        known = ", ".join(storage.list_npcs()) or "none"
+        return f"❌ Not updated: no NPC called '{name_or_id}'. NPCs: {known}."
+    if add_note is not None and notes is not None:
+        return "❌ Not updated: use add_note or notes, not both."
+    rel_changes = None
+    if relationships:
+        try:
+            rel_changes = json.loads(relationships)
+        except json.JSONDecodeError as exc:
+            return f"❌ Not updated: relationships is not valid JSON ({exc})."
+        if not isinstance(rel_changes, dict):
+            return "❌ Not updated: relationships must be a JSON object of {name: relationship}."
+
+    changed = []
+    if add_note is not None and add_note.strip():
+        npc.notes = (npc.notes.rstrip() + "\n" if npc.notes.strip() else "") + add_note.strip()
+        changed.append("note added")
+    if notes is not None:
+        npc.notes = notes
+        changed.append("notes replaced")
+    for field_name, value in (("attitude", attitude), ("location", location), ("description", description),
+                              ("bio", bio), ("occupation", occupation)):
+        if value is not None:
+            setattr(npc, field_name, value)
+            changed.append(field_name)
+    if rel_changes:
+        for who, rel in rel_changes.items():
+            if rel is None:
+                npc.relationships.pop(str(who), None)
+            else:
+                npc.relationships[str(who)] = str(rel)
+        changed.append("relationships")
+    if not changed:
+        return f"ℹ️ No changes given for {npc.name}."
+    storage.add_npc(npc)  # same name: replaces the record and saves
+    return f"✅ Updated {npc.name}: {', '.join(changed)}"
+
+
+@mcp.tool
 def list_npcs() -> str:
     """List all NPCs in the current campaign.
 
@@ -3090,22 +3147,41 @@ Generate a structured SessionNote with the following fields:
 
 Please analyze all chunks above and generate a single cohesive SessionNote object following the structure described. Use the campaign context to identify known characters, NPCs, locations, and quests. Remember to deduplicate events that appear in multiple chunks."""
 
+def _session_text(session) -> str:
+    title = session.title or "No title"
+    head = f"**Session {session.session_number}** ({session.date.strftime('%Y-%m-%d')}): {title}"
+    body = session.summary.strip()
+    if session.notes:
+        body += f"\nNotes: {session.notes.strip()}"
+    return f"{head}\n{body}"
+
+
 @mcp.tool
-def get_sessions() -> str:
-    """Get all session notes."""
-    sessions = storage.get_sessions()
+def get_sessions(
+    session_number: Annotated[int | None, Field(description="One session's note in full. Omit for every note.", ge=1)] = None,
+    full: Annotated[bool, Field(description="Every note in full instead of a one-line preview each.")] = False,
+) -> str:
+    """Get session notes: one in full (session_number), all in full (full=true), or a preview list."""
+    sessions = sorted(storage.get_sessions(), key=lambda s: s.session_number)
     if not sessions:
         return "No session notes recorded."
+    if session_number is not None:
+        match = [s for s in sessions if s.session_number == session_number]
+        if not match:
+            return f"No note for session {session_number}. Sessions: {', '.join(str(s.session_number) for s in sessions)}."
+        return "\n\n".join(_session_text(s) for s in match)
+    if full:
+        return "**Session Notes:**\n\n" + "\n\n".join(_session_text(s) for s in sessions)
 
     session_list = []
-    for session in sorted(sessions, key=lambda s: s.session_number):
+    for session in sessions:
         title = session.title or "No title"
         date = session.date.strftime("%Y-%m-%d")
         session_list.append(f"**Session {session.session_number}** ({date}): {title}")
         session_list.append(f"  {session.summary[:100]}{'...' if len(session.summary) > 100 else ''}")
         session_list.append("")
 
-    return "**Session Notes:**\n\n" + "\n".join(session_list)
+    return "**Session Notes:**\n\n" + "\n".join(session_list) + "\nUse session_number=N or full=true for whole notes."
 
 # Adventure Log Tools
 @mcp.tool
@@ -3136,6 +3212,38 @@ def add_event(
 
     storage.add_event(event)
     return f"Added {event_type.lower()} event: '{resolved_title}'"
+
+@mcp.tool
+def import_events(
+    events: Annotated[str, Field(description="JSON list of adventure-log events exported from another copy of the log (id, event_type, title, description, timestamp, session_number, characters_involved, location, tags, importance).")],
+) -> str:
+    """Bring events from another copy of the adventure log into the loaded campaign.
+
+    For backfilling: keeps each event's id, time and session number, tags it with the
+    loaded campaign, and skips ids already in the log. Every entry is checked first;
+    if one is invalid nothing is added.
+    """
+    if storage.get_current_campaign() is None:
+        return "❌ Not imported: no campaign is loaded."
+    try:
+        raw = json.loads(events)
+    except json.JSONDecodeError as exc:
+        return f"❌ Not imported: events is not valid JSON ({exc})."
+    if not isinstance(raw, list) or not raw:
+        return "❌ Not imported: events must be a non-empty JSON list."
+    parsed = []
+    for i, item in enumerate(raw, 1):
+        try:
+            if not isinstance(item, dict):
+                raise ValueError("not an object")
+            item = {k: v for k, v in item.items() if k != "campaign"}
+            parsed.append(AdventureEvent.model_validate(item))
+        except Exception as exc:
+            return f"❌ Not imported: event {i} is not valid ({exc})."
+    added, skipped = storage.import_events(parsed)
+    name = storage.get_current_campaign().name
+    return f"✅ Imported {added} event(s) into '{name}'" + (f"; {skipped} already present" if skipped else "") + "."
+
 
 @mcp.tool
 def get_events(
@@ -6740,6 +6848,64 @@ def _art_asset_names(campaign_dir: Path, campaign_name: str) -> list[str]:
         return []
 
 
+# What session_start shows of the campaign's history. Every session note is sent in
+# full while they fit, newest first; older ones shrink to their opening lines.
+STORY_CHAR_BUDGET = 24000
+KEY_EVENT_LIMIT = 40
+
+
+def _story_so_far() -> str:
+    """Every session note, the key events and the cast's notes, for the DM's memory."""
+    sessions = sorted(storage.get_sessions(), key=lambda s: s.session_number)
+    parts: list[str] = []
+    if not sessions:
+        parts.append("\n## Story so far\nNone: this is the first session.")
+    else:
+        texts: list[str] = []
+        used = 0
+        shortened = []
+        for session in reversed(sessions):
+            full_text = _session_text(session)
+            if used + len(full_text) <= STORY_CHAR_BUDGET or not texts:
+                texts.append(full_text)
+                used += len(full_text)
+            else:
+                short = full_text[:500].rstrip() + " …"
+                texts.append(short)
+                used += len(short)
+                shortened.append(session.session_number)
+        parts.append(
+            f"\n## Story so far ({len(sessions)} sessions; the last is where we pick up)\n"
+            + "\n\n".join(reversed(texts))
+            + (f"\n(Shortened: sessions {', '.join(map(str, sorted(shortened)))}. "
+               "get_sessions(session_number=N) has the whole note.)" if shortened else "")
+        )
+
+    key = [e for e in storage.get_events() if e.importance >= 4]
+    key = sorted(key, key=lambda e: e.timestamp)[-KEY_EVENT_LIMIT:]
+    if key:
+        lines = []
+        for e in key:
+            where = f" @ {e.location}" if e.location else ""
+            session = f"S{e.session_number} " if e.session_number else ""
+            text = e.description if len(e.description) <= 300 else e.description[:300].rstrip() + "…"
+            lines.append(f"- {session}{e.title}{where}: {text}")
+        parts.append("\n## Key events (importance 4-5, oldest first)\n" + "\n".join(lines))
+
+    npcs = storage.list_npcs_detailed()
+    if npcs:
+        lines = []
+        for npc in npcs:
+            bits = [b for b in (npc.attitude, npc.location) if b]
+            head = f"- {npc.name}" + (f" ({', '.join(bits)})" if bits else "")
+            note = (npc.notes or "").strip().replace("\n", " | ")
+            if len(note) > 500:
+                note = note[:500].rstrip() + "…"
+            lines.append(head + (f": {note}" if note else ""))
+        parts.append("\n## Cast (notes include promises and plans; get_npc for more)\n" + "\n".join(lines))
+    return "\n".join(parts)
+
+
 @mcp.tool
 async def session_start(
     campaign: Annotated[str | None, Field(description="Campaign to play. Omit to carry on with the campaign that is already loaded (a resumed chat).")] = None,
@@ -6749,7 +6915,8 @@ async def session_start(
     """Everything needed to begin or resume a session, in one call.
 
     Loads the campaign and the SRD rulebook if they are not loaded yet, then returns: the
-    secret campaign arc (DM EYES ONLY), the last session note in full, the game state,
+    secret campaign arc (DM EYES ONLY), the story so far (every session note, key events,
+    the cast's notes), the game state,
     every player character's compact sheet, the active quests, the names of the saved
     pictures and art assets, and Party Mode (started if needed, with the players' links).
 
@@ -6796,17 +6963,7 @@ async def session_start(
 
     out.append("\n## Campaign arc (DM EYES ONLY)\n" + _tool_fn(read_campaign_arc)())
 
-    sessions = sorted(storage.get_sessions(), key=lambda s: s.session_number)
-    if sessions:
-        last = sessions[-1]
-        out.append(
-            f"\n## Last session note: Session {last.session_number}"
-            + (f", {last.title}" if last.title else "")
-            + f" ({len(sessions)} sessions so far)\n{last.summary}"
-            + (f"\nNotes: {last.notes}" if last.notes else "")
-        )
-    else:
-        out.append("\n## Last session note\nNone: this is the first session.")
+    out.append(_story_so_far())
 
     out.append("\n## Game state\n" + _tool_fn(get_game_state)())
     out.append("\n## Active quests\n" + _tool_fn(list_quests)(status="active"))
@@ -6845,6 +7002,7 @@ def session_end(
     quests: Annotated[str | None, Field(description="Quest status changes as a JSON object: {\"Quest title\": \"completed\"}. Statuses: active, completed, failed, on_hold.")] = None,
     characters_present: Annotated[str | None, Field(description="Characters present (JSON list or comma-separated)")] = None,
     npcs_encountered: Annotated[str | None, Field(description="NPCs encountered (JSON list or comma-separated)")] = None,
+    npc_notes: Annotated[str | None, Field(description="New lines for NPCs' notes, as a JSON object: {\"Captain Mo\": \"Wants paper or a witness before he acts against Wei.\"}. Record every promise, deal or standing plan an NPC made this session that isn't already on their record.")] = None,
     farewell: Annotated[str | None, Field(description="A short closing message for the players' phones (the natural pause, we're stopping here).")] = None,
     translations: Annotated[str | None, Field(description="The farewell in each other language in use, as a JSON object: {\"zh\": \"...\"}. Only when `languages.write_in` calls for it.")] = None,
     backup_message: Annotated[str | None, Field(description="Note for the backup. Default: 'Session N end'.")] = None,
@@ -6887,8 +7045,26 @@ def session_end(
     translated, translation_error = parse_translations(translations)
     if translation_error:
         return f"Not saved: {translation_error}"
+    npc_lines: dict[str, str] = {}
+    if npc_notes:
+        try:
+            parsed_notes = json.loads(npc_notes)
+        except json.JSONDecodeError as exc:
+            return f"Not saved: npc_notes is not valid JSON ({exc})."
+        if not isinstance(parsed_notes, dict):
+            return "Not saved: npc_notes must be a JSON object of {NPC name: note}."
+        for npc_name, line in parsed_notes.items():
+            npc = storage.get_npc(str(npc_name))
+            if npc is None:
+                known = ", ".join(storage.list_npcs()) or "none"
+                return f"Not saved: no NPC called '{npc_name}'. NPCs: {known}."
+            if not str(line or "").strip():
+                return f"Not saved: the note for {npc.name} is empty."
+            npc_lines[npc.name] = f"Session {session_number}: {str(line).strip()}"
 
     report: list[str] = []
+    for npc_name, line in npc_lines.items():
+        report.append(_tool_fn(update_npc)(name_or_id=npc_name, add_note=line))
     report.append(_tool_fn(add_session_note)(
         session_number=session_number, summary=summary, title=title,
         characters_present=characters_present, npcs_encountered=npcs_encountered,

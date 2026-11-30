@@ -289,7 +289,7 @@ def test_session_start_returns_everything_and_starts_nothing_twice(store):
         out = _call(main.session_start, None, store, campaign="The Fairest Man")
     assert "# Session start: The Fairest Man" in out
     assert "The mayor spent the money." in out and "DM EYES ONLY" in out
-    assert "Session 1, Pie" in out and out.count("A long and full summary.") == 20   # not truncated
+    assert "**Session 1** (" in out and ": Pie" in out and out.count("A long and full summary.") == 20   # not truncated
     assert '"name": "Sister Clementine"' in out and "Rescue Rafe" in out
     assert "Saved pictures (show with image_name): fair_green" in out
     assert "Art source assets (read_campaign_art for the code): fair_green" in out

@@ -92,6 +92,16 @@ Fixes the four problems found in The Shell Game session (Xiaoxiannv to Bard 2, X
 - **Dice notation dropped terms silently:** `1d20 + 3` (with spaces) rolled a bare d20, `1d20+5+2` lost the +2, and `2d6+1d4` was read as 2d6+1. The parser now counts every term and refuses anything that isn't dice and numbers joined by + or -.
 - Tests: `tests/party/test_roll_replay.py` (12 new). Full suite: 5030 passed, 3 skipped, same 6 known network/mock failures.
 
+### 2026-11-30 — Campaign memory (branch `memory-fixes`)
+Found after The Shell Game session 4: the DM had forgotten that Captain Mo agreed in session 2 to meet at the Wei back door at Zi, and that Lady Wei carries the bowls out herself.
+- **Causes:** `session_start` sent only the last session's note; the adventure log is one file for every campaign (`events/adventure_log.json`), and the move to the cloud copied only the campaign folders, so the session 1-3 events stayed on the Mac; there was no tool to add a promise to an NPC's record; `get_sessions` showed 100 characters per note.
+- **Story so far:** `session_start` now returns every session note in full (newest first within ~24,000 characters, older ones shortened to their opening), the campaign's importance 4-5 events (up to 40), and each NPC's attitude, location and notes.
+- **Events per campaign:** events carry `campaign`, stamped on `add_event`; reads return only the loaded campaign's events. Untagged older events are claimed by the campaign whose characters, NPCs or locations they mention; the rest are still shown everywhere. `import_events` adds events from another copy of the log, keeping ids, times and session numbers.
+- **NPC records:** new `update_npc` (`add_note` appends; also attitude, location, relationships). `session_end` takes `npc_notes`.
+- `get_sessions(session_number=N)` or `full=true` returns whole notes.
+- DM instructions: record promises with `update_npc` when made; read the whole story so far at session start; `npc_notes` and open threads with who/where/when at session end.
+- Tests: `tests/party/test_campaign_memory.py` (8 new). Full suite: same 6 known network/mock failures only.
+
 ## Alternatives considered
 - rpg-mcp (Mnehmos) — MIT, TypeScript; one-line npx install in Claude Desktop (`mnehmos.rpg.mcp@1.0.3`).
 - LoreKit (matluz1) — Apache-2.0, Python; clean rules-as-data design; no D&D 5e pack; GM agent via Claude Code.
