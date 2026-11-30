@@ -55,6 +55,27 @@ The web server that connects players to the existing game engine:
   narrative, and every one of those actions shows as answered on the players' devices.
 - **Dice in the feed.** `roll_dice` broadcasts each roll (label, dice, total) to every device as a `rolls` WebSocket message the moment it is made; `hidden: true` keeps a roll off the phones. Rolls are live only: they are not replayed on reconnect.
 - **One-call moments.** `party_collect_actions` returns a compact sheet per character; `party_push` / `party_resolve_action` take `updates` (HP, conditions, slots, items, an event, game state) and `image_name` (a picture saved in `art/png/`). Each moment's collect-to-send time and tool-call count are logged to `party/timing.jsonl` (`party_timing` summarises them). Code: `party/moment.py`, `party/timing.py`.
+- **Pictures drawn on the server (2026-11-30).** `draw_picture(name, code)` builds new pxl
+  code on the server against the campaign's style kit and saves the code and the PNG;
+  the picture is then sent by name. Code: `art/` (`style.py`, `pipeline.py`, `render.py`,
+  `driver.mjs`, `library.py`, `tools.py`). pxl and Node are installed by `deploy/install.sh`.
+- **Album tab.** `GET /album?token=` returns every picture this player has been shown
+  (from the response history, so never a prepared picture that was not sent), newest
+  first, with captions in the player's language, and the player's snapshot state.
+- **Portraits in the feed.** A line written as `**Name**: "..."` gets a small portrait
+  when that name (or one of its `aliases`) has a character reference. `GET /portraits`
+  lists them; `GET /portrait/<id>.png` serves the reference picture cropped to the face.
+  A portrait is served only once its reference picture has been shown to the players,
+  or when `show_portrait` is set by hand, so an NPC the party has not met does not leak.
+- **Great-roll frame.** `great_roll=true` on `party_push`, `party_resolve_action` or
+  `draw_picture(push=true)` marks the image `frame: "great"`; the phone draws a gold
+  frame and a "Great roll!" ribbon. It needs a picture and is the DM's call (a natural
+  20, a dramatic save).
+- **Snapshot.** `POST /snapshot` (token) spends the player's one snapshot for the current
+  session (`game_state.current_session`); a second request is a 409. Pending requests are
+  listed as `snapshot_requests` in `party_collect_actions` until a picture is sent with
+  `snapshot_for="<character>"`. State is kept in `party/snapshots.json`. Code:
+  `party/snapshots.py`.
 - **Chat-led play.** `party_collect_actions` returns, without waiting, the whispers and
   the public actions sent since the last call, so a DM driving the story from the chat
   can resolve them together with the chat message as one moment.

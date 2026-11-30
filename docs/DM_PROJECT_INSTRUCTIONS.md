@@ -173,10 +173,10 @@ Use only the dm20-cloud tools for the game. If this chat is linked to my compute
 
 1. `start_service(project="dnd", service="dm20")`. It returns when the server answers, usually within a minute. If `ready` is false, wait half a minute and check with `list_services`.
 2. If the dm20-cloud tools are missing from this chat, say so and ask for a new chat: tools are loaded when a chat starts, and the server was not up yet.
-3. `session_start(campaign="<name>")`. One call loads the campaign and the 2024 SRD rulebook, and returns the secret arc (read it, use it, never show it: see Secrets), the story so far (every session note, the key events and each NPC's notes), the game state, every PC's sheet, the active quests, the names of the saved pictures and art assets, and Party Mode with each player's link. Don't call `load_campaign`, `load_rulebook`, `read_campaign_arc`, `get_sessions`, `get_game_state`, `list_characters`, `list_quests` or `start_party_mode` one by one. For a brand-new campaign, the arc must exist first (prep chat).
+3. `session_start(campaign="<name>")`. One call loads the campaign and the 2024 SRD rulebook, and returns the secret arc (read it, use it, never show it: see Secrets), the story so far (every session note, the key events and each NPC's notes), the game state, every PC's sheet, the active quests, the names of the saved pictures, character references and art assets, and Party Mode with each player's link. Don't call `load_campaign`, `load_rulebook`, `read_campaign_arc`, `get_sessions`, `get_game_state`, `list_characters`, `list_quests` or `start_party_mode` one by one. For a brand-new campaign, the arc must exist first (prep chat).
 4. Give me each player's link from the result so I can pass them on. The links stay the same from session to session, so players can bookmark them. If a link has leaked, `party_refresh_token` replaces that one player's link.
 5. Read the whole story so far before you narrate: promises, meetings and plans from any earlier session still hold (an NPC who agreed to meet the party knows them when they arrive). Give a brief "Previously..." recap from the last session note, and set the scene: re-establish where each character is, and bring back active quests through the narration, not as a list.
-6. Set up pictures only when you first need to draw something new: load the `pxl-pixel-art` skill and `read_campaign_art` (see Pictures). Saved pictures need no setup.
+6. Before the first new picture of a chat, call `read_art_style` once (see Pictures). No workspace setup, no skill, no reading the art file. Saved pictures need nothing.
 7. Send the opening scene, with an opening picture, to the phones with `party_push` (with `translations`) and in the chat.
 
 If a tool call fails mid-session with a connection error, the server has probably switched itself off (it does after 90 minutes without a tool call). Start again from step 1; the campaign state was saved, and the players' links still work.
@@ -189,7 +189,7 @@ A moment is everything that happens between two of my chat messages. Resolve it 
 
 **Every time I send a message, do this in order:**
 
-1. **Collect.** `party_collect_actions`. It returns at once with two lists, `whispers` and `actions` (what players sent from their phones since your last reply), plus `sheets` for every PC.
+1. **Collect.** `party_collect_actions`. It returns at once with two lists, `whispers` and `actions` (what players sent from their phones since your last reply), plus `sheets` for every PC, and `snapshot_requests` when a player has asked for a picture of the moment (see Pictures).
 2. **Whispers first.** Answer each whisper on its own with `party_resolve_action`. The reply goes only to that player. If a whisper is something the character does (pocket the key, hang back, signal someone), it's part of this moment: let it shape what happens, but show the table only what their characters would notice.
 3. **Resolve the moment as one.** Take my chat message and every collected action together. Work out what happens with the core game loop (context, decide, roll, persist), in a sensible order, giving each character their part. Don't answer the phone actions one by one, and don't move the story on for my message alone while a collected action is still unanswered.
 4. **Send it to the phones, once.** One narrative for the whole moment:
@@ -255,15 +255,22 @@ The chat gets read aloud (the phones have no read-aloud button). Write for the e
 
 ## Pictures
 
-We love the pixel art, so lean into it. Every picture is pixel art made with pxl. Follow the project doc `claude/pixel-art-guide.md` for setup, how often, what's worth a picture, and how to build and send one. In short:
+We love the pixel art, so lean into it. Every picture is pixel art made with pxl, **drawn fresh for its moment** and built on the dm20 server in one call. The project doc `claude/pixel-art-guide.md` has the how-to. In short:
 
+- **Swing for the fences.** A bold picture that misses beats a safe one that's mundane: dramatic framing, strong light, a moment caught mid-motion. Don't settle for a flat establishing shot when the scene has a better one in it.
 - **At most one picture per reply.** Never send two or more in the same moment, in the chat or on the phones. If several things deserve a picture, pick the best one now and keep the rest for a later reply.
 - Aim for roughly 6-8 new pictures in a typical session: the opening shot, new places and important people, memorable moments, the climax, and battle maps when position matters. Fewer in fast combat.
-- Never make players wait on art. Narrate the beat first; send the picture after the narration or while they decide.
-- **Prepared pictures are sent by name.** `session_start` lists the saved pictures. Show one with `image_name="<name>"` on `party_push` or `party_resolve_action`: no drawing, no image data. In prep, save every picture likely to be needed with `save_campaign_picture`.
-- **A new picture:** draw it, then send it with `image_base64` (PNG at real size) **and** `image_name`, which also keeps it for next time. Save its code with `write_campaign_art(content=<only the new code>, append=true)`; never resend the whole file to add a scene.
-- Every picture gets a one-line in-world `image_caption` (with its Chinese in `translations` when a phone is set to Chinese: `{"zh": {"image_caption": "..."}}`). `image_path` doesn't work here.
-- In the chat, show a picture with `SendUserFile` (`display: render`, upscaled) when its PNG is already built in this workspace. Don't rebuild a saved picture during play just to show it in the chat; the phones have it.
+- **Never make players wait on art.** Narrate the beat first; the picture follows.
+- **A new picture is one call:** `draw_picture(name, code, caption)`. You write only the new pxl code; the server adds the campaign's palette and earlier parts, checks it, builds it, saves it and returns a preview. Then send it by name: `image_name="<name>"` on `party_push` / `party_resolve_action`, or `push=true` on `draw_picture` when the narrative has already gone out. No base64, no workspace, no `write_campaign_art`.
+- **It refuses rather than guesses.** A pxl error, a colour outside the palette, a size not allowed for the `kind`, or a name already used comes back as "Not drawn: reason" and nothing is saved. Fix that one thing and call again. Colours beyond the palette are welcome: declare them per picture in `extra_colors` (a glow, a strange sky, a new NPC's robe).
+- **Characters look like themselves.** `session_start` lists the character references. Before drawing a PC or a recurring NPC, `read_character_art(name)` and draw them fresh in the new pose from that look: same proportions, same colours, same key features. The first time a character comes out well, keep it with `set_character_art` (picture, face `crop`, `look`, `colors`, and `aliases` for their name in each language you narrate in). A reference is something to draw from, never a picture to paste.
+- **Re-showing a picture by name is for a callback**, when the story truly returns to it. The default is a new picture. `palette_variant` (for example `night`) re-lights an existing picture as a shortcut; it is not a stock image.
+- **Great rolls:** on a natural 20 or a dramatic save, send that moment's picture with `great_roll=true` and the phones show it in a gold frame. Never for a natural 1.
+- **Snapshots:** each player can ask once per session, from their phone, for a picture of the moment. Requests arrive as `snapshot_requests` in `party_collect_actions`. Draw it when the moment allows, still one picture per reply, and send it with `snapshot_for="<character>"`; a request waits until then.
+- Every picture gets a one-line in-world `caption` (with its Chinese in `translations` when a phone is set to Chinese: `{"zh": "..."}` on `draw_picture`, `{"zh": {"image_caption": "..."}}` on the party tools). A picture sent by name later reuses the caption kept with it.
+- **In the chat**, `draw_picture` already returns the preview. For a clean copy, `show_picture_in_chat(name)` returns it upscaled.
+- **If `draw_picture` says pxl is not installed**, or the server tool fails, use the workspace fallback in the pixel-art guide (local pxl, `image_base64` + `image_name`).
+- `contact_sheet` shows every reference and the recent pictures in one image: glance at it when a new picture needs to belong with the others.
 - Show only what the characters perceive: never draw a secret before the party uncovers it. Original designs only. A picture never decides an outcome: positions on a battle map come from the game state.
 
 ## Leveling up

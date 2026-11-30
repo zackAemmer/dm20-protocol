@@ -23,8 +23,9 @@ Everything is in English: replies to the user, code, comments, commits, docs.
 |---|---|
 | `src/dm20_protocol/main.py` | Every MCP tool (`@mcp.tool`). Very large: search it, don't read it whole. |
 | `src/dm20_protocol/storage.py`, `models.py` | Campaign state and data models. |
-| `src/dm20_protocol/party/` | Party Mode: `server.py` (Starlette HTTP + WebSocket), `queue.py`, `bridge.py`, `lang.py`, `moment.py`, `timing.py`, `images.py`, `push.py`. |
+| `src/dm20_protocol/party/` | Party Mode: `server.py` (Starlette HTTP + WebSocket), `queue.py`, `bridge.py`, `lang.py`, `moment.py`, `timing.py`, `images.py`, `snapshots.py`, `push.py`. |
 | `src/dm20_protocol/campaign_files.py` | Arc, art source, saved pictures (`art/png/`), backup. |
+| `src/dm20_protocol/art/` | Pictures drawn on the server: `tools.py` (`draw_picture` and friends), `pipeline.py`, `style.py` (style kit), `render.py` + `driver.mjs` (runs pxl), `library.py` (picture index, character references). |
 | `src/dm20_protocol/party/static/` | Phone UI: `index.html`, `style.css`, `app.js`, `i18n.js`, `sw.js`. Plain files, no framework, no build step. |
 | `deploy/` | Cloud server: boot script, systemd units, installer. See `deploy/README.md`. |
 | `docs/DM_PROJECT_INSTRUCTIONS.md` | The DM instructions pasted into the claude.ai project. |
@@ -39,6 +40,10 @@ python3 -m pytest tests/party -q # the fast, relevant suite
 python3 -m pytest tests -q       # everything (about 2 minutes)
 node --check src/dm20_protocol/party/static/app.js
 ```
+
+Three tests in `tests/party/test_art_pipeline.py` build with the real pxl and are skipped
+without it. To run them: `git clone https://github.com/crsolver/claude-pxl.git ~/claude-pxl
+&& git -C ~/claude-pxl checkout 21fee41` (or set `DM20_PXL_DIR`); Node >= 22.18 is needed.
 
 In a cloud workspace 51 tests fail on `main` too (`tests/test_voice`,
 `tests/test_adventure_parser.py`, `tests/test_ddb_fetcher.py`). Compare against `main`
@@ -60,6 +65,9 @@ before blaming a change.
 - Phone UI: keep it plain HTML/CSS/JS, phone width first (about 390 px). Every UI string
   goes through `t()` with a Chinese entry in `i18n.js`. Asset URLs carry a content hash,
   so `sw.js` needs no cache bump.
+- Art code is JavaScript run by pxl: keep it inside `art/render.py`'s sandboxed driver.
+  The pxl pin (`21fee41`) is in `deploy/install.sh`, `art/render.py` and the pixel-art guide:
+  change all three together.
 - Don't add base dependencies without asking. Text-to-speech (`edge-tts`) is only in the
   optional `voice` extra.
 - Never edit campaign data by hand, on the server or in the campaign backup repository.

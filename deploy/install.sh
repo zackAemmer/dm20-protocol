@@ -53,6 +53,56 @@ cd "$APP"
 /usr/local/bin/uv sync --frozen --no-dev --compile-bytecode --quiet
 chmod -R a+rX /opt/dm20
 
+# --- pixel art: Node and pxl (optional) ----------------------------------------------------
+# draw_picture builds pictures with pxl (github.com/crsolver/claude-pxl, MIT), a Node
+# program with no dependencies of its own. Both are pinned. If this step fails the server
+# still runs; draw_picture then refuses and the DM draws in the workspace instead.
+NODE_VERSION=22.23.5        # pxl needs Node >= 22.18
+NODE_SHA256_arm64=2babb9eb5264860d540849f4b064a6fbdebcdc323657d9d382ce23d313fd5e09
+NODE_SHA256_x64=cdeb8670a0c81f51b4dc4ac61919f9b1ad917b304bf8221eb939570663d240f8
+PXL_REPO=https://github.com/crsolver/claude-pxl.git
+PXL_COMMIT=21fee41f7ecce00bc868d7567f24ffd0f3acc8fa   # the pin in docs/project/pixel-art-guide.md (21fee41)
+
+install_art_tools() {
+    local arch sum tarball tmp
+    case "$(uname -m)" in
+        aarch64 | arm64) arch=arm64; sum=$NODE_SHA256_arm64 ;;
+        x86_64) arch=x64; sum=$NODE_SHA256_x64 ;;
+        *) echo "unsupported machine type $(uname -m)" >&2; return 1 ;;
+    esac
+    if [ "$(/opt/dm20/node/bin/node --version 2>/dev/null)" != "v$NODE_VERSION" ]; then
+        dnf install -y -q xz || return 1
+        tarball="node-v$NODE_VERSION-linux-$arch.tar.xz"
+        tmp=$(mktemp -d) || return 1
+        curl -fsSL --retry 3 "https://nodejs.org/dist/v$NODE_VERSION/$tarball" -o "$tmp/$tarball" &&
+            echo "$sum  $tmp/$tarball" | sha256sum -c --quiet - &&
+            rm -rf /opt/dm20/node.new && mkdir -p /opt/dm20/node.new &&
+            tar -xJf "$tmp/$tarball" -C /opt/dm20/node.new --strip-components=1 &&
+            rm -rf /opt/dm20/node && mv /opt/dm20/node.new /opt/dm20/node ||
+            { rm -rf "$tmp" /opt/dm20/node.new; return 1; }
+        rm -rf "$tmp"
+    fi
+    if [ "$(git -C /opt/dm20/pxl rev-parse HEAD 2>/dev/null)" != "$PXL_COMMIT" ]; then
+        rm -rf /opt/dm20/pxl.new
+        git init -q /opt/dm20/pxl.new &&
+            git -C /opt/dm20/pxl.new fetch -q --depth 1 "$PXL_REPO" "$PXL_COMMIT" &&
+            git -C /opt/dm20/pxl.new checkout -q FETCH_HEAD &&
+            rm -rf /opt/dm20/pxl && mv /opt/dm20/pxl.new /opt/dm20/pxl ||
+            { rm -rf /opt/dm20/pxl.new; return 1; }
+    fi
+    # Prove it runs on this machine: build pxl's own example.
+    tmp=$(mktemp -d) || return 1
+    /opt/dm20/node/bin/node /opt/dm20/pxl/bin/pxl.js build /opt/dm20/pxl/examples/basics.px.js \
+        --out "$tmp" --no-preview >/dev/null || { rm -rf "$tmp"; return 1; }
+    rm -rf "$tmp"
+    chmod -R a+rX /opt/dm20/node /opt/dm20/pxl
+}
+if install_art_tools; then
+    echo "dm20 install: pixel-art tools ready (node $(/opt/dm20/node/bin/node --version), pxl ${PXL_COMMIT:0:7})"
+else
+    echo "dm20 install: pixel-art tools NOT installed; draw_picture will refuse until this is fixed" >&2
+fi
+
 # --- systemd units -----------------------------------------------------------------------
 install -m 644 "$APP"/deploy/systemd/*.service "$APP"/deploy/systemd/*.timer /etc/systemd/system/
 systemctl daemon-reload

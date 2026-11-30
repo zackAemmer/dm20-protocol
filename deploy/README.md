@@ -40,7 +40,7 @@ same, and provides the SSM parameters below, can run dm20 this way.
 
 | File | Purpose |
 |---|---|
-| `install.sh` | Installs packages, `uv`, the Python environment and the systemd units. Idempotent. |
+| `install.sh` | Installs packages, `uv`, the Python environment, the pixel-art tools (Node and pxl, both pinned, in `/opt/dm20/node` and `/opt/dm20/pxl`) and the systemd units. Idempotent. If the pixel-art step fails the server still runs and `draw_picture` refuses. |
 | `bin/dm20-boot` | Boot setup: code update, settings and secrets from SSM, deploy key, campaign repo sync. |
 | `bin/dm20-idle-check` | Idle power-off check. |
 | `bin/dm20-backup` | Commit + push of the campaigns directory. |
