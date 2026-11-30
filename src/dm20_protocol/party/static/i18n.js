@@ -48,6 +48,7 @@
         'Str': '力量', 'Dex': '敏捷', 'Con': '体质', 'Int': '智力', 'Wis': '感知', 'Cha': '魅力',
         'Proficiency': '熟练加值', 'Initiative': '先攻', 'Speed': '速度', 'Passive Perception': '被动察觉',
         'Proficient': '熟练', 'Not proficient': '不熟练',
+        'Expertise': '专精', 'Jack of All Trades': '万事通',
         '{ability} saving throw': '{ability}豁免',
         'The DM calls for saves. Roll a d20 and add {bonus}.': 'DM 要求豁免时,掷 d20 并加上 {bonus}。',
         'Use {name}': '使用{name}', 'Cast {name}': '施放{name}', 'Use it': '使用',

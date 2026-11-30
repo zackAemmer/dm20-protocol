@@ -1,0 +1,38 @@
+{
+ "index": "bard",
+ "name": "Bard",
+ "hit_die": 8,
+ "proficiencies": [
+  {
+   "name": "Light Armor"
+  },
+  {
+   "name": "Simple Weapons"
+  },
+  {
+   "name": "Saving Throw: DEX"
+  },
+  {
+   "name": "Saving Throw: CHA"
+  }
+ ],
+ "saving_throws": [
+  {
+   "name": "DEX"
+  },
+  {
+   "name": "CHA"
+  }
+ ],
+ "spellcasting": {
+  "level": 1,
+  "spellcasting_ability": {
+   "index": "cha"
+  }
+ },
+ "subclasses": [
+  {
+   "index": "college-of-lore"
+  }
+ ]
+}

@@ -1,0 +1,38 @@
+{
+ "index": "monk",
+ "name": "Monk",
+ "hit_die": 8,
+ "proficiencies": [
+  {
+   "name": "Simple Weapons"
+  },
+  {
+   "name": "Scimitars"
+  },
+  {
+   "name": "Shortswords"
+  },
+  {
+   "name": "Hand crossbows"
+  },
+  {
+   "name": "Saving Throw: DEX"
+  },
+  {
+   "name": "Saving Throw: STR"
+  }
+ ],
+ "saving_throws": [
+  {
+   "name": "STR"
+  },
+  {
+   "name": "DEX"
+  }
+ ],
+ "subclasses": [
+  {
+   "index": "warrior-of-the-open-hand"
+  }
+ ]
+}

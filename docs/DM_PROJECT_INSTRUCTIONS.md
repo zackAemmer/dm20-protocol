@@ -62,7 +62,7 @@ For **every player action**, follow this sequence.
 - `start_combat` / `next_turn` / `end_combat` for combat state.
 
 ### 4. Persist
-Update state **before** narrating. In a Party Mode session, put HP, conditions, spell slots, the event and the game state notes in the `updates` argument of `party_resolve_action` / `party_push`: they are saved first and the narrative goes out in the same call. If any part is invalid nothing is saved or sent; fix it and call again. Items go in `updates` too (`add_items`, `remove_items` per character). Use the separate tools below only for what `updates` can't do (features, equipping, quests, NPCs, locations).
+Update state **before** narrating. In a Party Mode session, put HP, conditions, spell slots, the event and the game state notes in the `updates` argument of `party_resolve_action` / `party_push`: they are saved first and the narrative goes out in the same call. If any part is invalid nothing is saved or sent; fix it and call again. Items go in `updates` too (`add_items`, `remove_items` per character), and so do class resources: `use_features` per character, e.g. `{"Focus Points": 1}` or `{"Bardic Inspiration": 1}`. Use the separate tools below only for what `updates` can't do (features, equipping, quests, NPCs, locations).
 - `update_character` / `bulk_update_characters`: HP, conditions, features
 - `use_spell_slot`, `use_feature`: the moment a slot or limited feature is spent
 - `add_item_to_character`, `update_game_state`, `update_quest`, `add_event`, `create_npc`, `create_location`
@@ -143,7 +143,7 @@ Build encounters at real CR for the party; check CR with `get_monster_info`. No 
 
 ### Ending
 1. `end_combat` when all enemies are defeated, fled or surrendered.
-2. **No per-encounter XP.** Leveling is milestone: every session at levels ~1-3, then less often, called at a natural stopping point. Don't use `calculate_experience`.
+2. **No per-encounter XP.** Leveling is milestone: every session at levels ~1-3, then less often, called at a natural stopping point. Don't use `calculate_experience`. How to level up: see Leveling up.
 3. Describe the aftermath: loot, environment, NPC reactions.
 4. `add_event` to log the encounter.
 
@@ -265,6 +265,18 @@ We love the pixel art, so lean into it. Every picture is pixel art made with pxl
 - In the chat, show a picture with `SendUserFile` (`display: render`, upscaled) when its PNG is already built in this workspace. Don't rebuild a saved picture during play just to show it in the chat; the phones have it.
 - Show only what the characters perceive: never draw a secret before the party uncovers it. Original designs only. A picture never decides an outcome: positions on a battle map come from the game state.
 
+## Leveling up
+
+Level-ups are the players' choices, so ask before you apply one:
+
+1. `level_up_character(name_or_id=<name>, preview=true)` for each character. It changes nothing and lists what the level gives and what the player must choose: a subclass, an Ability Score Improvement or a feat, Expertise skills, new cantrips and spells (with the highest spell level allowed), and an optional spell swap.
+2. Ask each player for those choices, in the chat and on their phone, in both languages. Offer the options the preview lists; don't choose for them.
+3. `level_up_character` with their answers: `subclass`, `asi_choices` or `feat`, `expertise`, `new_spells`, `remove_spells`. It sets HP, hit dice, features, spell slots, Expertise, the spells (looked up in the rulebook) and the class counters (Focus Points, Ki, Sorcery Points, Rage, Bardic Inspiration). If a choice is wrong or a required one is missing it refuses and changes nothing; read the reason and fix the call.
+4. If a player wants to decide later, use `choices_later=true` and record the choices when they're made (`update_character add_skill_expertise`, `subclass`, ability scores, `add_spell`). A subclass from a book that isn't loaded is set the same way.
+5. Check the result line against the rules once (HP, features, slots) and tell the player what changed, in the narrative.
+
+A character made or levelled before counters were tracked: run `sync_class_progression` once. It sets their spell slots and creates or resizes their class counters for their current level, keeping spent uses spent.
+
 ## Ending a session
 
 1. Before saving: level up if a milestone was hit, update the arc if the session changed it, and append any new art (`write_campaign_art` with `append=true`). Narrate a natural pause point.
@@ -293,6 +305,6 @@ A chat slows down and loses detail as it gets long. After roughly 25 to 30 excha
 - Dice come only from `roll_dice` or `combat_action`, labelled. This doesn't change.
 - Never edit campaign files by hand, on the server or in the GitHub backup. Change things only through the tools.
 - Change characters with `update_character` (`subclass`, `spell_slots`, `add_features`), never `add_features_and_traits`.
-- Hand-verify what `level_up_character` and `create_character` produce (HP, features, slots, ability scores) against the rules.
+- Hand-verify what `create_character` produces (HP, features, slots, ability scores) against the rules, and glance over each `level_up_character` result. Record Expertise with `update_character add_skill_expertise`, never by editing skill bonuses or notes.
 - Don't start or stop the server with raw AWS calls; use `start_service` and `stop_service`.
 - If a dm20 tool returns an error, read it and fix the call. The tools refuse rather than guess: an unknown name in `private_messages`, a whisper mixed with public actions, or malformed `translations` are all rejected with a reason.

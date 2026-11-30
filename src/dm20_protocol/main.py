@@ -21,6 +21,7 @@ from .models import (
     AbilityScore, CharacterClass, Race, Item, Spell
 )
 from .character_builder import CharacterBuilder, CharacterBuilderError
+from .progression import canonical_skill
 from .level_up_engine import LevelUpEngine, LevelUpError
 from .rulebooks import RulebookManager
 from .rulebooks.sources.srd import SRDSource
@@ -408,24 +409,46 @@ def create_character(
         f"Auto-populated from rulebook:\n{summary}"
     )
 
+def _json_list_param(value: str | None, label: str) -> tuple[list[str] | None, str | None]:
+    """Parse an optional JSON list of names (a comma-separated string also works)."""
+    if value is None or value == "":
+        return None, None
+    try:
+        parsed = json.loads(value)
+    except json.JSONDecodeError:
+        parsed = [v.strip() for v in str(value).split(",") if v.strip()]
+    if isinstance(parsed, str):
+        parsed = [parsed]
+    if not isinstance(parsed, list) or not all(isinstance(v, str) and v.strip() for v in parsed):
+        return None, f"{label} must be a JSON list of names, e.g. '[\"Perception\", \"Stealth\"]'."
+    return [v.strip() for v in parsed], None
+
+
 @mcp.tool
 def level_up_character(
     name_or_id: Annotated[str, Field(description="Character name, ID, or player name")],
     class_name: Annotated[str | None, Field(description="Which class to level up (for multiclass characters). If omitted, levels up primary class.")] = None,
+    preview: Annotated[bool, Field(description="Only show what the next level gives and which choices the player must make. Changes nothing. Do this first and ask the player.")] = False,
     hp_method: Annotated[str, Field(description="HP increase method: 'average' (default, PHB standard) or 'roll'")] = "average",
     asi_choices: Annotated[str | None, Field(description="JSON dict for ASI: {\"strength\": 2} or {\"strength\": 1, \"dexterity\": 1}")] = None,
+    feat: Annotated[str | None, Field(description="Feat taken instead of the ASI at an ASI level (added as a feature).")] = None,
     subclass: Annotated[str | None, Field(description="Subclass to select (at subclass level, typically 3)")] = None,
-    new_spells: Annotated[str | None, Field(description="JSON list of new spells learned: [\"fireball\", \"counterspell\"]")] = None,
+    expertise: Annotated[str | None, Field(description="JSON list of proficient skills that gain Expertise at this level, e.g. '[\"Persuasion\", \"Perception\"]'")] = None,
+    new_spells: Annotated[str | None, Field(description="JSON list of spells and cantrips learned at this level, by name: '[\"Detect Magic\"]'. Looked up in the rulebook and added to the sheet.")] = None,
+    remove_spells: Annotated[str | None, Field(description="JSON list of known spells swapped out at this level (replace each with one in new_spells).")] = None,
+    choices_later: Annotated[bool, Field(description="Level up even though a required choice (subclass, ASI/feat, Expertise) is missing; record it afterwards. Default false: the tool refuses instead.")] = False,
     player_id: Annotated[str | None, Field(description="Player ID for permission check (omit for single-player DM mode)")] = None,
 ) -> str:
-    """Level up a character by one level.
+    """Level up a character by one level, with the player's choices.
 
-    Increments level, calculates HP increase, adds class features, updates
-    spell slots for casters, handles ASI at appropriate levels, and manages
-    subclass selection. Requires a rulebook to be loaded.
+    Flow: call with preview=true, ask the player for the choices it lists, then call
+    again with them (subclass, asi_choices or feat, expertise, new_spells). The tool
+    sets HP, hit dice, features, spell slots, class resources (Focus Points, Ki,
+    Sorcery Points, Rage, Bardic Inspiration), Expertise and spells. It checks every
+    choice first and changes nothing if one is wrong or a required one is missing.
 
     Multiclass: if class_name is a class the character doesn't have yet,
-    this acts as a multiclass dip — adding that class at level 1.
+    this acts as a multiclass dip, adding that class at level 1.
     """
     if not storage.rulebook_manager or not storage.rulebook_manager.sources:
         return (
@@ -442,38 +465,98 @@ def level_up_character(
     if not permission_resolver.check_permission(player_id, "level_up_character", str(character.id)):
         return f"🔒 Permission denied: you cannot modify '{character.name}'."
 
+    engine = LevelUpEngine(storage.rulebook_manager)
+    if preview:
+        try:
+            return "🔎 " + engine.preview(character, class_name=class_name).text()
+        except LevelUpError as e:
+            return f"❌ No preview: {e}"
+
     # Parse JSON parameters
     parsed_asi = None
     if asi_choices:
         try:
             parsed_asi = json.loads(asi_choices)
         except json.JSONDecodeError:
-            return f"❌ Invalid asi_choices JSON: {asi_choices}"
+            return f"❌ Not levelled up: asi_choices is not valid JSON: {asi_choices}"
 
-    parsed_spells = None
-    if new_spells:
-        try:
-            parsed_spells = json.loads(new_spells)
-        except json.JSONDecodeError:
-            return f"❌ Invalid new_spells JSON: {new_spells}"
+    lists = {}
+    for label, raw in (("expertise", expertise), ("new_spells", new_spells), ("remove_spells", remove_spells)):
+        lists[label], error = _json_list_param(raw, label)
+        if error:
+            return f"❌ Not levelled up: {error}"
 
-    engine = LevelUpEngine(storage.rulebook_manager)
     try:
         result = engine.level_up(
             character,
             class_name=class_name,
             hp_method=hp_method,
             asi_choices=parsed_asi,
+            feat=feat,
             subclass=subclass,
-            new_spells=parsed_spells,
+            new_spells=lists["new_spells"],
+            remove_spells=lists["remove_spells"],
+            expertise=lists["expertise"],
+            require_choices=not choices_later,
         )
     except LevelUpError as e:
-        return f"❌ Level-up failed: {e}"
+        message = str(e)
+        return f"❌ {message}" if message.startswith("Not levelled up") else f"❌ Not levelled up: {message}"
 
     # Persist the updated character
     storage.save()
 
     return f"✅ {result.summary}"
+
+
+@mcp.tool
+def sync_class_progression(
+    name_or_id: Annotated[str, Field(description="Character name, ID, or player name")],
+    player_id: Annotated[str | None, Field(description="Player ID for permission check (omit for single-player DM mode)")] = None,
+) -> str:
+    """Bring a character's spell slots and class resources in line with their current level.
+
+    Sets max spell slots from the class table (single-class characters) and creates or
+    resizes resource counters: Focus Points / Ki, Sorcery Points, Rage, Bardic
+    Inspiration. Spent uses stay spent. Use it once for a character made or levelled
+    before these were tracked; level_up_character does it on every level.
+    """
+    from .progression import spell_slots_at, sync_resources
+
+    if not storage.rulebook_manager or not storage.rulebook_manager.sources:
+        return "⚠️ No rulebook loaded. Load one first: load_rulebook source=\"srd\" version=\"2024\"."
+    character = storage.get_character(name_or_id)
+    if not character:
+        return f"❌ Character '{name_or_id}' not found."
+    if not permission_resolver.check_permission(player_id, "update_character", str(character.id)):
+        return f"🔒 Permission denied: you cannot modify '{character.name}'."
+
+    engine = LevelUpEngine(storage.rulebook_manager)
+    changes: list[str] = []
+    try:
+        class_defs = [(cls, engine._get_class_def(cls.name)) for cls in character.classes]
+    except LevelUpError as e:
+        return f"❌ Not synced: {e}"
+
+    if not character.is_multiclass:
+        cls, class_def = class_defs[0]
+        slots = spell_slots_at(class_def, cls.level)
+        if slots is not None and slots != character.spell_slots:
+            old = ", ".join(f"L{k}: {v}" for k, v in sorted(character.spell_slots.items())) or "(none)"
+            character.spell_slots = slots
+            character.spell_slots_used = {
+                lvl: min(character.spell_slots_used.get(lvl, 0), n) for lvl, n in slots.items()
+            }
+            new = ", ".join(f"L{k}: {v}" for k, v in sorted(slots.items())) or "(none)"
+            changes.append(f"spell slots {old} -> {new}")
+    for cls, class_def in class_defs:
+        changes += sync_resources(character, class_def, cls.level)
+
+    if not changes:
+        return f"ℹ️ {character.name} already matches {character.class_string()}: nothing to change."
+    storage.save()
+    note = " (multiclass: spell slots left as they are)" if character.is_multiclass else ""
+    return f"✅ {character.name} synced to {character.class_string()}{note}:\n" + "\n".join(f"  - {c}" for c in changes)
 
 
 @mcp.tool
@@ -540,6 +623,12 @@ def get_character(
 
     # Build skill proficiencies
     skill_profs_text = ", ".join(character.skill_proficiencies) if character.skill_proficiencies else "(none)"
+    if character.skill_expertise:
+        skill_profs_text += f" (Expertise: {', '.join(character.skill_expertise)})"
+    from .progression import skill_bonuses, has_jack_of_all_trades
+    skill_bonus_text = ", ".join(f"{k} {v:+d}" for k, v in skill_bonuses(character).items())
+    if has_jack_of_all_trades(character):
+        skill_bonus_text += " (Jack of All Trades included)"
 
     # Build saving throw proficiencies
     save_profs_text = ", ".join(character.saving_throw_proficiencies) if character.saving_throw_proficiencies else "(none)"
@@ -571,6 +660,7 @@ Level {character.character_class.level} {character.race.name} {character.charact
 • Death Saves: {character.death_saves_success} successes / {character.death_saves_failure} failures
 
 **Skill Proficiencies:** {skill_profs_text}
+**Skill Bonuses:** {skill_bonus_text}
 **Saving Throw Proficiencies:** {save_profs_text}
 **Languages:** {languages_text}
 
@@ -713,6 +803,47 @@ def _apply_feature_uses(feature: "Feature", item: dict) -> None:
         feature.uses_used = min(feature.uses_used, feature.uses_max)
 
 
+def _plan_expertise(
+    character: "Character",
+    add_raw: str | None,
+    remove_raw: str | None,
+    add_profs_raw: str | None,
+    remove_profs_raw: str | None,
+) -> tuple[tuple[list[str], list[str]], str | None]:
+    """Validate Expertise changes before anything is applied. Returns ((add, remove), error)."""
+    if add_raw is None and remove_raw is None:
+        return ([], []), None
+    current = {canonical_skill(s) for s in character.skill_expertise}
+    proficient = {canonical_skill(s) for s in character.skill_proficiencies}
+    proficient |= {canonical_skill(s) for s in (_parse_json_list(add_profs_raw) if add_profs_raw else [])}
+    proficient -= {canonical_skill(s) for s in (_parse_json_list(remove_profs_raw) if remove_profs_raw else [])}
+    proficient.discard(None)
+
+    to_remove: list[str] = []
+    for raw in _parse_json_list(remove_raw) if remove_raw else []:
+        skill = canonical_skill(raw)
+        if not skill:
+            return ([], []), f"'{raw}' is not a skill."
+        if skill not in current:
+            return ([], []), f"{character.name} has no Expertise in {skill}."
+        to_remove.append(skill)
+
+    to_add: list[str] = []
+    for raw in _parse_json_list(add_raw) if add_raw else []:
+        skill = canonical_skill(raw)
+        if not skill:
+            return ([], []), f"'{raw}' is not a skill."
+        if skill not in proficient:
+            return ([], []), (
+                f"{character.name} isn't proficient in {skill}; Expertise needs proficiency "
+                "(add it with add_skill_proficiencies in the same call if they should be)."
+            )
+        if (skill in current and skill not in to_remove) or skill in to_add:
+            return ([], []), f"{skill} already has Expertise."
+        to_add.append(skill)
+    return (to_add, to_remove), None
+
+
 def _uses_suffix(feature: "Feature") -> str:
     label = feature.uses_label()
     return f" ({label})" if label else ""
@@ -805,6 +936,8 @@ def update_character(
     remove_conditions: Annotated[str | None, Field(description="JSON list of conditions to remove")] = None,
     add_skill_proficiencies: Annotated[str | None, Field(description="JSON list of skill proficiencies to add")] = None,
     remove_skill_proficiencies: Annotated[str | None, Field(description="JSON list of skill proficiencies to remove")] = None,
+    add_skill_expertise: Annotated[str | None, Field(description="JSON list of proficient skills that have Expertise (double proficiency), e.g. '[\"Persuasion\"]'")] = None,
+    remove_skill_expertise: Annotated[str | None, Field(description="JSON list of skills to take Expertise off")] = None,
     add_tool_proficiencies: Annotated[str | None, Field(description="JSON list of tool proficiencies to add")] = None,
     remove_tool_proficiencies: Annotated[str | None, Field(description="JSON list of tool proficiencies to remove")] = None,
     add_languages: Annotated[str | None, Field(description="JSON list of languages to add")] = None,
@@ -835,6 +968,12 @@ def update_character(
     extras, extras_error = _parse_character_extras(subclass, spell_slots, add_features, remove_features)
     if extras_error:
         return f"❌ Not updated: {extras_error}"
+    expertise_plan, expertise_error = _plan_expertise(
+        character, add_skill_expertise, remove_skill_expertise,
+        add_skill_proficiencies, remove_skill_proficiencies,
+    )
+    if expertise_error:
+        return f"❌ Not updated: {expertise_error}"
 
     messages = []
     all_params = locals()
@@ -903,6 +1042,17 @@ def update_character(
             if not_found:
                 messages.append(f"⚠️ Not found in {field_name}: {', '.join(not_found)}")
 
+    # 3b. Expertise (validated above)
+    to_add, to_remove = expertise_plan
+    for skill in to_remove:
+        character.skill_expertise = [s for s in character.skill_expertise if canonical_skill(s) != skill]
+    for skill in to_add:
+        character.skill_expertise.append(skill)
+    if to_add:
+        messages.append(f"Expertise added: {', '.join(to_add)}")
+    if to_remove:
+        messages.append(f"Expertise removed: {', '.join(to_remove)}")
+
     # 4. Subclass, spell slot table and structured features (no other tool can set these)
     extra_messages = _apply_character_extras(character, extras)
     messages.extend(extra_messages)
@@ -913,7 +1063,7 @@ def update_character(
             if key != "abilities":
                 messages.append(f"{key.replace('_', ' ')}: {value}")
         storage.update_character(str(character.id), **scalar_updates)
-    elif list_params or extra_messages:
+    elif list_params or extra_messages or to_add or to_remove:
         # Only list / direct operations — save directly
         storage.save()
 
@@ -5926,7 +6076,7 @@ def party_resolve_action(
     image_name: Annotated[str | None, Field(description="Name of a picture in the campaign's picture library (saved earlier with save_campaign_picture, or by an earlier send): shows it without sending the image data again. Given together with image_base64, the picture is sent and also saved under this name for next time.")] = None,
     image_caption: Annotated[str | None, Field(description="One-line in-world caption shown under the picture.")] = None,
     translations: Annotated[str | None, Field(description="The same narrative in each other language a player's device is set to (see `languages.write_in` from party_pop_action / get_party_status), as a JSON object: {\"zh\": \"中文叙述\"}. A value may also be {\"narrative\": \"...\", \"image_caption\": \"...\"}. Codes: en, zh (Simplified Chinese), zh-Hant. Write each version natively, not word for word; keep names, numbers and dice results identical.")] = None,
-    updates: Annotated[str | None, Field(description="State changes to save together with this message, as a JSON object, so no separate update_character / add_event / update_game_state calls are needed: {\"characters\": [{\"name\": \"Bru\", \"hp_change\": -4, \"add_conditions\": [\"prone\"], \"use_spell_slot\": 2}], \"event\": {\"event_type\": \"social\", \"description\": \"...\", \"importance\": 3}, \"game_state\": {\"current_location\": \"...\", \"notes\": \"...\"}}. Character keys: name, hp (set), hp_change, temp_hp, add_conditions, remove_conditions, use_spell_slot (level or list of levels), inspiration, notes. Everything is checked first: if any part is invalid nothing is saved and nothing is sent.")] = None,
+    updates: Annotated[str | None, Field(description="State changes to save together with this message, as a JSON object, so no separate update_character / add_event / update_game_state calls are needed: {\"characters\": [{\"name\": \"Bru\", \"hp_change\": -4, \"add_conditions\": [\"prone\"], \"use_spell_slot\": 2}], \"event\": {\"event_type\": \"social\", \"description\": \"...\", \"importance\": 3}, \"game_state\": {\"current_location\": \"...\", \"notes\": \"...\"}}. Character keys: name, hp (set), hp_change, temp_hp, add_conditions, remove_conditions, use_spell_slot (level or list of levels), use_features ({\"Focus Points\": 1}; negative restores), inspiration, notes, add_items, remove_items. Everything is checked first: if any part is invalid nothing is saved and nothing is sent.")] = None,
 ) -> str:
     """Resolve a player action and broadcast the response to connected players.
 
@@ -6039,7 +6189,7 @@ def party_push(
     image_name: Annotated[str | None, Field(description="Name of a picture in the campaign's picture library (saved earlier with save_campaign_picture, or by an earlier send): shows it without sending the image data again. Given together with image_base64, the picture is sent and also saved under this name for next time.")] = None,
     image_caption: Annotated[str | None, Field(description="One-line in-world caption shown under the picture.")] = None,
     translations: Annotated[str | None, Field(description="The same narrative in each other language a player's device is set to (see `languages.write_in` from party_pop_action / get_party_status), as a JSON object: {\"zh\": \"中文叙述\"}. A value may also be {\"narrative\": \"...\", \"image_caption\": \"...\"}. Codes: en, zh (Simplified Chinese), zh-Hant. Write each version natively, not word for word; keep names, numbers and dice results identical.")] = None,
-    updates: Annotated[str | None, Field(description="State changes to save together with this message, as a JSON object, so no separate update_character / add_event / update_game_state calls are needed: {\"characters\": [{\"name\": \"Bru\", \"hp_change\": -4, \"add_conditions\": [\"prone\"], \"use_spell_slot\": 2}], \"event\": {\"event_type\": \"social\", \"description\": \"...\", \"importance\": 3}, \"game_state\": {\"current_location\": \"...\", \"notes\": \"...\"}}. Character keys: name, hp (set), hp_change, temp_hp, add_conditions, remove_conditions, use_spell_slot (level or list of levels), inspiration, notes. Everything is checked first: if any part is invalid nothing is saved and nothing is sent.")] = None,
+    updates: Annotated[str | None, Field(description="State changes to save together with this message, as a JSON object, so no separate update_character / add_event / update_game_state calls are needed: {\"characters\": [{\"name\": \"Bru\", \"hp_change\": -4, \"add_conditions\": [\"prone\"], \"use_spell_slot\": 2}], \"event\": {\"event_type\": \"social\", \"description\": \"...\", \"importance\": 3}, \"game_state\": {\"current_location\": \"...\", \"notes\": \"...\"}}. Character keys: name, hp (set), hp_change, temp_hp, add_conditions, remove_conditions, use_spell_slot (level or list of levels), use_features ({\"Focus Points\": 1}; negative restores), inspiration, notes, add_items, remove_items. Everything is checked first: if any part is invalid nothing is saved and nothing is sent.")] = None,
 ) -> str:
     """Push a DM message to connected players WITHOUT a player action to answer.
 

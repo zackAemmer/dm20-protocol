@@ -827,10 +827,24 @@
 
     function profBonus(data) { return data.proficiency_bonus || 2; }
 
+    function hasExpertise(data, skill) {
+        return lowerList(data.skill_expertise).indexOf(skill.toLowerCase()) !== -1;
+    }
+
+    // Jack of All Trades: half proficiency (rounded down) on skills without proficiency
+    function hasJackOfAllTrades(data) {
+        var names = (data.features || []).map(function (f) { return f && f.name; })
+            .concat(data.features_and_traits || []);
+        return lowerList(names).some(function (n) { return n.split(' (')[0].trim() === 'jack of all trades'; });
+    }
+
+    // Same rule as progression.skill_bonus on the server
     function skillBonus(data, skill) {
         var mod = getAbilityMod(data.abilities, SKILL_ABILITY_MAP[skill]);
         var prof = lowerList(data.skill_proficiencies).indexOf(skill.toLowerCase()) !== -1;
-        return mod + (prof ? profBonus(data) : 0);
+        if (prof) return mod + (hasExpertise(data, skill) ? 2 : 1) * profBonus(data);
+        if (hasJackOfAllTrades(data)) return mod + Math.floor(profBonus(data) / 2);
+        return mod;
     }
 
     function totalLevel(data) {
@@ -1008,21 +1022,24 @@
         if (dom.skillsList && data.abilities) {
             dom.skillsList.innerHTML = '';
             var profs = lowerList(data.skill_proficiencies);
+            var jack = hasJackOfAllTrades(data);
             Object.keys(SKILL_ABILITY_MAP).forEach(function (skill) {
                 var ability = SKILL_ABILITY_MAP[skill];
                 var prof = profs.indexOf(skill.toLowerCase()) !== -1;
+                var expert = prof && hasExpertise(data, skill);
                 var bonus = skillBonus(data, skill);
-                var b = el('button', 'skill-item' + (prof ? ' skill-item--proficient' : ''),
+                var status = expert ? 'Expertise' : (prof ? 'Proficient' : (jack ? 'Jack of All Trades' : 'Not proficient'));
+                var b = el('button', 'skill-item' + (prof ? ' skill-item--proficient' : '') + (expert ? ' skill-item--expert' : ''),
                     '<span class="skill-item__dot" aria-hidden="true"></span>' +
                     '<span class="skill-item__name">' + escapeHtml(t(skill)) + '</span>' +
                     '<span class="skill-item__ability">' + escapeHtml(t(ABILITY_SHORT[ability])) + '</span>' +
                     '<span class="skill-item__bonus">' + formatMod(bonus) + '</span>');
                 b.type = 'button';
-                b.setAttribute('aria-label', skill + ' ' + formatMod(bonus) + (prof ? ', proficient' : ''));
+                b.setAttribute('aria-label', skill + ' ' + formatMod(bonus) + ', ' + status.toLowerCase());
                 b.addEventListener('click', function () {
                     openDetail({
                         title: t(skill),
-                        meta: [formatMod(bonus), t(ABILITY_NAME[ability]), t(prof ? 'Proficient' : 'Not proficient')],
+                        meta: [formatMod(bonus), t(ABILITY_NAME[ability]), t(status)],
                         body: t(SKILL_HINTS[skill] || ''),
                         actions: [{ label: t('Use {name}', { name: t(skill) }), fill: t(skill) + (LANG === 'en' ? ': ' : ':') }],
                     });

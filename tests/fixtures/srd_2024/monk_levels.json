@@ -1,0 +1,306 @@
+[
+ {
+  "level": 1,
+  "prof_bonus": 2,
+  "features": [
+   {
+    "name": "Martial Arts"
+   },
+   {
+    "name": "Unarmored Defense"
+   }
+  ],
+  "class_specific": {
+   "martial_arts_die": 6,
+   "focus_points": 0,
+   "unarmored_movement_bonus": 0
+  }
+ },
+ {
+  "level": 2,
+  "prof_bonus": 2,
+  "features": [
+   {
+    "name": "Monk's Focus"
+   },
+   {
+    "name": "Unarmored Movement"
+   },
+   {
+    "name": "Uncanny Metabolism"
+   }
+  ],
+  "class_specific": {
+   "martial_arts_die": 6,
+   "focus_points": 2,
+   "unarmored_movement_bonus": 10
+  }
+ },
+ {
+  "level": 3,
+  "prof_bonus": 2,
+  "features": [
+   {
+    "name": "Monk Subclass"
+   },
+   {
+    "name": "Deflect Attacks"
+   }
+  ],
+  "class_specific": {
+   "martial_arts_die": 6,
+   "focus_points": 3,
+   "unarmored_movement_bonus": 10
+  }
+ },
+ {
+  "level": 4,
+  "prof_bonus": 2,
+  "features": [
+   {
+    "name": "Ability Score Improvement"
+   },
+   {
+    "name": "Slow Fall"
+   }
+  ],
+  "class_specific": {
+   "martial_arts_die": 6,
+   "focus_points": 4,
+   "unarmored_movement_bonus": 10
+  }
+ },
+ {
+  "level": 5,
+  "prof_bonus": 3,
+  "features": [
+   {
+    "name": "Extra Attack"
+   },
+   {
+    "name": "Stunning Strike"
+   }
+  ],
+  "class_specific": {
+   "martial_arts_die": 8,
+   "focus_points": 5,
+   "unarmored_movement_bonus": 10
+  }
+ },
+ {
+  "level": 6,
+  "prof_bonus": 3,
+  "features": [
+   {
+    "name": "Monk Subclass"
+   },
+   {
+    "name": "Empowered Strikes"
+   }
+  ],
+  "class_specific": {
+   "martial_arts_die": 8,
+   "focus_points": 6,
+   "unarmored_movement_bonus": 15
+  }
+ },
+ {
+  "level": 7,
+  "prof_bonus": 3,
+  "features": [
+   {
+    "name": "Evasion"
+   }
+  ],
+  "class_specific": {
+   "martial_arts_die": 8,
+   "focus_points": 7,
+   "unarmored_movement_bonus": 15
+  }
+ },
+ {
+  "level": 8,
+  "prof_bonus": 3,
+  "features": [
+   {
+    "name": "Ability Score Improvement"
+   }
+  ],
+  "class_specific": {
+   "martial_arts_die": 8,
+   "focus_points": 8,
+   "unarmored_movement_bonus": 15
+  }
+ },
+ {
+  "level": 9,
+  "prof_bonus": 4,
+  "features": [
+   {
+    "name": "Acrobatic Movement"
+   }
+  ],
+  "class_specific": {
+   "martial_arts_die": 8,
+   "focus_points": 9,
+   "unarmored_movement_bonus": 15
+  }
+ },
+ {
+  "level": 10,
+  "prof_bonus": 4,
+  "features": [
+   {
+    "name": "Heightened Focus"
+   },
+   {
+    "name": "Self-Restoration"
+   }
+  ],
+  "class_specific": {
+   "martial_arts_die": 8,
+   "focus_points": 10,
+   "unarmored_movement_bonus": 20
+  }
+ },
+ {
+  "level": 11,
+  "prof_bonus": 4,
+  "features": [
+   {
+    "name": "Monk Subclass"
+   }
+  ],
+  "class_specific": {
+   "martial_arts_die": 10,
+   "focus_points": 11,
+   "unarmored_movement_bonus": 20
+  }
+ },
+ {
+  "level": 12,
+  "prof_bonus": 4,
+  "features": [
+   {
+    "name": "Ability Score Improvement"
+   }
+  ],
+  "class_specific": {
+   "martial_arts_die": 10,
+   "focus_points": 12,
+   "unarmored_movement_bonus": 20
+  }
+ },
+ {
+  "level": 13,
+  "prof_bonus": 5,
+  "features": [
+   {
+    "name": "Deflect Energy"
+   }
+  ],
+  "class_specific": {
+   "martial_arts_die": 10,
+   "focus_points": 13,
+   "unarmored_movement_bonus": 20
+  }
+ },
+ {
+  "level": 14,
+  "prof_bonus": 5,
+  "features": [
+   {
+    "name": "Disciplined Survivor"
+   }
+  ],
+  "class_specific": {
+   "martial_arts_die": 10,
+   "focus_points": 14,
+   "unarmored_movement_bonus": 25
+  }
+ },
+ {
+  "level": 15,
+  "prof_bonus": 5,
+  "features": [
+   {
+    "name": "Perfect Focus"
+   }
+  ],
+  "class_specific": {
+   "martial_arts_die": 10,
+   "focus_points": 15,
+   "unarmored_movement_bonus": 25
+  }
+ },
+ {
+  "level": 16,
+  "prof_bonus": 5,
+  "features": [
+   {
+    "name": "Ability Score Improvement"
+   }
+  ],
+  "class_specific": {
+   "martial_arts_die": 10,
+   "focus_points": 16,
+   "unarmored_movement_bonus": 25
+  }
+ },
+ {
+  "level": 17,
+  "prof_bonus": 6,
+  "features": [
+   {
+    "name": "Monk Subclass"
+   }
+  ],
+  "class_specific": {
+   "martial_arts_die": 12,
+   "focus_points": 17,
+   "unarmored_movement_bonus": 25
+  }
+ },
+ {
+  "level": 18,
+  "prof_bonus": 6,
+  "features": [
+   {
+    "name": "Superior Defense"
+   }
+  ],
+  "class_specific": {
+   "martial_arts_die": 12,
+   "focus_points": 18,
+   "unarmored_movement_bonus": 30
+  }
+ },
+ {
+  "level": 19,
+  "prof_bonus": 6,
+  "features": [
+   {
+    "name": "Epic Boon"
+   }
+  ],
+  "class_specific": {
+   "martial_arts_die": 12,
+   "focus_points": 19,
+   "unarmored_movement_bonus": 30
+  }
+ },
+ {
+  "level": 20,
+  "prof_bonus": 6,
+  "features": [
+   {
+    "name": "Body and Mind"
+   }
+  ],
+  "class_specific": {
+   "martial_arts_die": 12,
+   "focus_points": 20,
+   "unarmored_movement_bonus": 30
+  }
+ }
+]

@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from .progression import sync_resources
 from .models import (
     AbilityScore,
     Character,
@@ -250,6 +251,9 @@ class CharacterBuilder:
             spells_known=starting_spells,
             experience_points=0,
         )
+
+        # Class resource counters (Focus Points, Sorcery Points, Rage, Bardic Inspiration)
+        sync_resources(character, class_def, level)
 
         return character
 

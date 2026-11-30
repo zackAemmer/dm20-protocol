@@ -382,9 +382,10 @@ class TestSubclass:
         """Subclass not relevant at levels other than subclass_level."""
         char = make_character(level=1, hp=12)
         engine = LevelUpEngine(make_mock_manager(make_fighter_def()))
-        result = engine.level_up(char, subclass="Champion")
-        # Subclass param is ignored at non-subclass levels
-        assert result.subclass_set is None
+        # A subclass before the subclass level is refused, and nothing changes
+        with pytest.raises(LevelUpError, match="subclass at level 3"):
+            engine.level_up(char, subclass="Champion")
+        assert char.classes[0].level == 1
 
     def test_wizard_subclass_at_level_2(self):
         """Wizard subclass at level 2 (earlier than most classes)."""

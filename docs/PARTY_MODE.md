@@ -229,6 +229,7 @@ Sections:
 - **Narrative feed** — shared story, scrollable, auto-updates via WebSocket
 - **Private messages** — DM whispers visible only to this player
 - **Character summary** — HP, AC, level, conditions; expandable to full sheet (read from MCP `get_character`)
+- **Skills on the sheet** — bonuses count proficiency, Expertise (`skill_expertise`, double proficiency, shown with a ring around the mark) and Jack of All Trades (half proficiency on the rest), the same rule as `progression.skill_bonus` on the server. Class counters (Focus Points, Bardic Inspiration, ...) are features with `uses_max`.
 - **Action input** — text field + send button
 - **Action status** — "Queued", "Processing...", "Done" indicator
 

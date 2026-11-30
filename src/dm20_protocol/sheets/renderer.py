@@ -273,6 +273,8 @@ def _render_body(character: Character) -> str:
         parts.append(f"**Saving Throws:** {', '.join(st_abbrevs)}\n")
     if c.skill_proficiencies:
         parts.append(f"**Skills:** {', '.join(sorted(c.skill_proficiencies))}\n")
+    if c.skill_expertise:
+        parts.append(f"**Expertise:** {', '.join(sorted(c.skill_expertise))}\n")
     if c.tool_proficiencies:
         parts.append(f"**Tools:** {', '.join(sorted(c.tool_proficiencies))}\n")
     if c.languages:

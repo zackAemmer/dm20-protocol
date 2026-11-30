@@ -15,21 +15,18 @@ import json
 from typing import Any, Callable, Optional
 
 from dm20_protocol.models import AdventureEvent, EventType, Item
+from dm20_protocol.progression import (
+    SKILL_ABILITY,
+    expertise_skills,
+    has_jack_of_all_trades,
+    skill_bonuses,
+)
 
 ABILITIES = ("strength", "dexterity", "constitution", "intelligence", "wisdom", "charisma")
 
-SKILL_ABILITY = {
-    "Acrobatics": "dexterity", "Animal Handling": "wisdom", "Arcana": "intelligence",
-    "Athletics": "strength", "Deception": "charisma", "History": "intelligence",
-    "Insight": "wisdom", "Intimidation": "charisma", "Investigation": "intelligence",
-    "Medicine": "wisdom", "Nature": "intelligence", "Perception": "wisdom",
-    "Performance": "charisma", "Persuasion": "charisma", "Religion": "intelligence",
-    "Sleight of Hand": "dexterity", "Stealth": "dexterity", "Survival": "wisdom",
-}
-
 CHARACTER_KEYS = {
     "name", "hp", "hp_change", "temp_hp", "add_conditions", "remove_conditions",
-    "use_spell_slot", "inspiration", "notes", "add_items", "remove_items",
+    "use_spell_slot", "use_features", "inspiration", "notes", "add_items", "remove_items",
 }
 ITEM_KEYS = {"name", "quantity", "description", "item_type", "weight", "value"}
 EVENT_KEYS = {
@@ -59,13 +56,10 @@ def sheet_summary(character) -> dict:
     """Everything the DM needs to call for and resolve a roll, in a few hundred characters."""
     mods = {a: character.abilities[a].mod for a in ABILITIES if a in character.abilities}
     prof = character.proficiency_bonus
-    skill_profs = {str(s).lower() for s in character.skill_proficiencies}
     save_profs = {_norm_ability(s) for s in character.saving_throw_proficiencies}
 
-    skills = {
-        skill: _signed(mods.get(ability, 0) + (prof if skill.lower() in skill_profs else 0))
-        for skill, ability in SKILL_ABILITY.items()
-    }
+    # Proficiency, Expertise and Jack of All Trades, as the rules engine counts them
+    skills = {skill: _signed(bonus) for skill, bonus in skill_bonuses(character).items()}
     saves = {
         a[:3].upper(): _signed(mods.get(a, 0) + (prof if a in save_profs else 0))
         for a in ABILITIES
@@ -80,6 +74,17 @@ def sheet_summary(character) -> dict:
         "skills": skills,
         "proficient_skills": sorted(character.skill_proficiencies),
     }
+    expertise = expertise_skills(character)
+    if expertise:
+        summary["expertise_skills"] = sorted(expertise)
+    if has_jack_of_all_trades(character):
+        summary["jack_of_all_trades"] = True
+    resources = {
+        f.name: f"{f.uses_remaining}/{f.uses_max}"
+        for f in character.features if f.uses_max is not None
+    }
+    if resources:
+        summary["resources"] = resources
     if character.temporary_hit_points:
         summary["temp_hp"] = character.temporary_hit_points
     if character.spell_slots:
@@ -112,7 +117,8 @@ def plan_updates(storage, raw: Any) -> tuple[Optional[Callable[[], list[str]]], 
 
     `raw` is a JSON object (or its text):
       {"characters": [{"name": "Bru", "hp_change": -4, "add_conditions": ["prone"],
-                       "use_spell_slot": 2, "inspiration": true, "notes": "...",
+                       "use_spell_slot": 2, "use_features": {"Focus Points": 1},
+                       "inspiration": true, "notes": "...",
                        "add_items": [{"name": "Copper pieces", "quantity": 50, "item_type": "treasure"}],
                        "remove_items": [{"name": "Champion's medal"}]}],
        "event": {"event_type": "social", "description": "...", "importance": 3},
@@ -229,6 +235,10 @@ def _plan_character(storage, character, entry: dict) -> tuple[Optional[Callable[
         if count > left:
             return None, f"updates.characters[{name}]: no level {level} spell slot left ({max(left, 0)}/{total})."
 
+    feature_uses, error = _plan_feature_uses(character, entry.get("use_features"))
+    if error:
+        return None, error
+
     add_conditions = _as_list(entry.get("add_conditions"))
     remove_conditions = _as_list(entry.get("remove_conditions"))
 
@@ -266,6 +276,9 @@ def _plan_character(storage, character, entry: dict) -> tuple[Optional[Callable[
             character.spell_slots_used[level] = character.spell_slots_used.get(level, 0) + count
             total = character.spell_slots[level]
             log.append(f"level {level} slots {total - character.spell_slots_used[level]}/{total}")
+        for feature, amount in feature_uses:
+            feature.uses_used = min(feature.uses_max, max(0, feature.uses_used + amount))
+            log.append(f"{feature.name} {feature.uses_remaining}/{feature.uses_max}")
         for item, quantity in removals:
             if quantity >= item.quantity:
                 character.inventory.remove(item)
@@ -281,6 +294,31 @@ def _plan_character(storage, character, entry: dict) -> tuple[Optional[Callable[
         return f"{name}: {', '.join(log) if log else 'no change'}"
 
     return apply, None
+
+
+def _plan_feature_uses(character, value: Any) -> tuple[list[tuple[Any, int]], Optional[str]]:
+    """{"Focus Points": 2, "Bardic Inspiration": 1}: uses to spend (negative restores)."""
+    name = character.name
+    if value is None:
+        return [], None
+    if not isinstance(value, dict):
+        return [], f'updates.characters[{name}]: use_features must be an object like {{"Focus Points": 1}}.'
+    planned = []
+    for feature_name, amount in value.items():
+        feature = next((f for f in character.features if f.name.lower() == str(feature_name).strip().lower()), None)
+        if feature is None:
+            return [], f"updates.characters[{name}]: no feature called '{feature_name}'."
+        if feature.uses_max is None:
+            return [], f"updates.characters[{name}]: {feature.name} has no use counter."
+        if isinstance(amount, bool) or not isinstance(amount, int) or amount == 0:
+            return [], f"updates.characters[{name}]: use_features['{feature.name}'] must be a whole number (negative restores)."
+        if amount > feature.uses_remaining:
+            return [], (
+                f"updates.characters[{name}]: only {feature.uses_remaining}/{feature.uses_max} "
+                f"{feature.name} left, not {amount}."
+            )
+        planned.append((feature, amount))
+    return planned, None
 
 
 def _item_entries(value: Any) -> Optional[list[dict]]:

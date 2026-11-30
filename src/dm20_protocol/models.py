@@ -368,6 +368,8 @@ class Character(BaseModel):
     # Skills & Proficiencies
     proficiency_bonus: int = 2
     skill_proficiencies: list[str] = Field(default_factory=list)
+    # Skills with Expertise (double proficiency). Each must also be in skill_proficiencies.
+    skill_expertise: list[str] = Field(default_factory=list)
     saving_throw_proficiencies: list[str] = Field(default_factory=list)
     tool_proficiencies: list[str] = Field(default_factory=list)
 

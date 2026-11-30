@@ -488,9 +488,20 @@ class SRDSource(RulebookSourceBase):
         spellcasting = None
         if data.get("spellcasting"):
             sc = data["spellcasting"]
+            # Slot table from the per-level data (2014 and 2024 both give
+            # spell_slots_level_1..9 per class level). Without it level-up and
+            # character creation never set spell slots.
+            slot_table: dict[int, list[int]] = {}
+            for level_data in levels_data:
+                block = level_data.get("spellcasting") or {}
+                row = [int(block.get(f"spell_slots_level_{n}", 0) or 0) for n in range(1, 10)]
+                while row and row[-1] == 0:
+                    row.pop()
+                slot_table[level_data.get("level", 1)] = row
             spellcasting = SpellcastingInfo(
                 level=sc.get("level", 1),
                 spellcasting_ability=sc.get("spellcasting_ability", {}).get("index", "").upper(),
+                spell_slots=slot_table if any(slot_table.values()) else None,
             )
 
         return ClassDefinition(

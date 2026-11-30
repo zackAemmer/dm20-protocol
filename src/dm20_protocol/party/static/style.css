@@ -897,6 +897,8 @@ svg { display: block; fill: currentColor; }
 .skill-item--proficient .skill-item__dot { background: var(--lantern); box-shadow: none; }
 .save-item--proficient .save-item__bonus,
 .skill-item--proficient .skill-item__bonus { color: var(--lantern); }
+/* Expertise: filled square with a ring around it */
+.skill-item--expert .skill-item__dot { box-shadow: 0 0 0 2px var(--night), 0 0 0 4px var(--lantern); }
 
 .skills-list {
     display: grid;
