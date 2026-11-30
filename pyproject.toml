@@ -58,6 +58,7 @@ where = ["src"]
 [tool.setuptools.package-data]
 "dm20_protocol" = [
     "party/static/**/*",
+    "art/*.mjs",
     "terminology/data/*.yaml",
 ]
 

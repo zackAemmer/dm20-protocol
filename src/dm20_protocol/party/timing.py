@@ -77,19 +77,61 @@ def finish_moment(campaign_dir: Path, kind: str, narrative_chars: int = 0, has_i
     return f"\nMoment: {seconds:g} s from collect to send, {calls} tool calls."
 
 
+def record_draw(campaign_dir: Path, name: str, seconds: float, ok: bool, **extra: Any) -> None:
+    """Log one draw_picture call: how long the build took, its size, or why it failed."""
+    record = {"at": time.strftime("%Y-%m-%dT%H:%M:%S"), "kind": "draw", "name": name, "seconds": seconds, "ok": ok}
+    record.update({k: v for k, v in extra.items() if v is not None})
+    try:
+        path = Path(campaign_dir) / "party" / "timing.jsonl"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with _lock, path.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(record) + "\n")
+    except OSError as exc:
+        logger.warning("Could not write timing log: %s", exc)
+
+
+def _draw_summary(draws: list[dict], last: int) -> list[str]:
+    if not draws:
+        return ["", "Pictures drawn on the server: none yet."]
+    recent = draws[-last:]
+    good = [d for d in recent if d.get("ok")]
+    failed = [d for d in recent if not d.get("ok")]
+    lines = ["", f"Pictures drawn on the server: {len(draws)} calls in total; the last {len(recent)}:"]
+    if good:
+        seconds = [d["seconds"] for d in good]
+        lines.append(
+            f"- built: {len(good)}, median {statistics.median(seconds):g} s, slowest {max(seconds):g} s, "
+            f"largest {max(d.get('bytes', 0) for d in good)} bytes"
+        )
+    if failed:
+        stages: dict[str, int] = {}
+        for d in failed:
+            stages[d.get("stage", "?")] = stages.get(d.get("stage", "?"), 0) + 1
+        lines.append(
+            f"- refused or failed: {len(failed)} (" + ", ".join(f"{k} {v}" for k, v in sorted(stages.items())) + ")"
+        )
+    lines += [
+        f"{d['at']}  {d['seconds']:>6g} s  {d['name']}  "
+        + (f"{d.get('width')}x{d.get('height')} {d.get('bytes')} bytes" if d.get("ok") else f"FAILED ({d.get('stage', '?')}): {d.get('error', '')}")
+        for d in recent
+    ]
+    return lines
+
+
 def summary(campaign_dir: Path, last: int = 20) -> str:
-    """A readable summary of the most recent moments."""
+    """A readable summary of the most recent moments and of the pictures drawn."""
     path = Path(campaign_dir) / "party" / "timing.jsonl"
     if not path.exists():
         return "No moments timed yet."
-    records = []
+    records, draws = [], []
     for line in path.read_text(encoding="utf-8").splitlines():
         try:
-            records.append(json.loads(line))
+            record = json.loads(line)
         except json.JSONDecodeError:
             continue
+        (draws if record.get("kind") == "draw" else records).append(record)
     if not records:
-        return "No moments timed yet."
+        return "\n".join(["No moments timed yet."] + _draw_summary(draws, last))
     recent = records[-last:]
     seconds = [r["seconds"] for r in recent]
     calls = [r["tool_calls"] for r in recent]
@@ -106,4 +148,5 @@ def summary(campaign_dir: Path, last: int = 20) -> str:
         + ("  +picture" if r.get("image") else "")
         for r in recent
     ]
+    lines += _draw_summary(draws, last)
     return "\n".join(lines)

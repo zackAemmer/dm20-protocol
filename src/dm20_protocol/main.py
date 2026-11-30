@@ -6134,11 +6134,19 @@ def _party_tts_speak(narrative: str, server) -> None:
 
 def _attach_party_image(
     server, record: dict, image_path: str | None, image_base64: str | None, caption: str | None,
-    image_name: str | None = None,
+    image_name: str | None = None, great_roll: bool = False,
 ) -> str | None:
-    """Store an attached image and add it to a response record. Returns an error or None."""
+    """Store an attached image and add it to a response record. Returns an error or None.
+
+    A picture sent by name uses the caption kept with it when none is given, and is
+    noted as shown to the players. `great_roll` puts it in the great-roll frame.
+    """
+    if great_roll and not (image_path or image_base64 or image_name):
+        return "great_roll needs a picture (image_name)"
+    kept: dict = {}
     if image_name:
         from . import campaign_files as _files
+        from .art import library as _library
         try:
             if image_base64:  # send it now and keep it under this name
                 _files.save_picture(server.campaign_dir, image_name, image_base64)
@@ -6146,16 +6154,36 @@ def _attach_party_image(
                 image_path = str(_files.picture_path(server.campaign_dir, image_name))
         except ValueError as exc:
             return str(exc)
+        kept = _library.pictures(server.campaign_dir).get(image_name, {})
     if not image_path and not image_base64:
         return None
     from .party.images import store_image
 
     try:
         record["image"] = store_image(
-            server.campaign_dir, image_path=image_path, image_base64=image_base64, caption=caption
+            server.campaign_dir, image_path=image_path, image_base64=image_base64,
+            caption=caption or kept.get("caption"),
         )
     except ValueError as exc:
         return str(exc)
+    if great_roll:
+        record["image"]["frame"] = "great"
+    if image_name:
+        if not caption and isinstance(kept.get("captions"), dict):
+            # The caption kept with the picture has translations too: use them where
+            # this message gives none.
+            from .party.lang import normalize as _normalize
+            translated = record.setdefault("translations", {})
+            for language, text in kept["captions"].items():
+                code = _normalize(language)
+                if code and isinstance(text, str) and not translated.get(code, {}).get("image_caption"):
+                    translated.setdefault(code, {})["image_caption"] = text
+            if not translated:
+                record.pop("translations", None)
+        try:
+            _library.mark_shown(server.campaign_dir, image_name, caption)
+        except Exception as exc:  # the picture still goes out
+            logger.debug("Could not mark picture as shown: %s", exc)
     return None
 
 
@@ -6218,6 +6246,8 @@ def party_timing(
     """Show how long recent moments took on the DM's side: seconds from collecting the
     players' actions to sending the narrative, and how many tool calls each took.
 
+    Also lists every draw_picture call: build time, picture size, and why any failed.
+
     Use it after a session to see where the waiting was. It does not count the time
     before the collect or the time spent writing the chat reply.
     """
@@ -6257,8 +6287,9 @@ def party_resolve_action(
     dm_notes: Annotated[str | None, Field(description="DM-only notes (not sent to players)")] = None,
     image_path: Annotated[str | None, Field(description="Optional picture to show in the players' feed: path to a PNG/JPEG/GIF/WebP on this computer (absolute, or relative to the campaign folder). Pixel art can be sent at 1x; phones scale it up crisply.")] = None,
     image_base64: Annotated[str | None, Field(description="Optional picture as base64 (or a data: URL) instead of image_path; max 5 MB.")] = None,
-    image_name: Annotated[str | None, Field(description="Name of a picture in the campaign's picture library (saved earlier with save_campaign_picture, or by an earlier send): shows it without sending the image data again. Given together with image_base64, the picture is sent and also saved under this name for next time.")] = None,
-    image_caption: Annotated[str | None, Field(description="One-line in-world caption shown under the picture.")] = None,
+    image_name: Annotated[str | None, Field(description="Name of a picture in the campaign's picture library (drawn with draw_picture, saved with save_campaign_picture, or kept by an earlier send): shows it without sending the image data again. Given together with image_base64, the picture is sent and also saved under this name for next time.")] = None,
+    image_caption: Annotated[str | None, Field(description="One-line in-world caption shown under the picture. A picture sent by name uses the caption kept with it when this is omitted.")] = None,
+    great_roll: Annotated[bool, Field(description="Show this moment's picture in the great-roll frame on the phones: for a natural 20 or a dramatic save. Needs a picture. Never for a natural 1.")] = False,
     translations: Annotated[str | None, Field(description="The same narrative in each other language a player's device is set to (see `languages.write_in` from party_pop_action / get_party_status), as a JSON object: {\"zh\": \"中文叙述\"}. A value may also be {\"narrative\": \"...\", \"image_caption\": \"...\"}. Codes: en, zh (Simplified Chinese), zh-Hant. Write each version natively, not word for word; keep names, numbers and dice results identical.")] = None,
     updates: Annotated[str | None, Field(description="State changes to save together with this message, as a JSON object, so no separate update_character / add_event / update_game_state calls are needed: {\"characters\": [{\"name\": \"Bru\", \"hp_change\": -4, \"add_conditions\": [\"prone\"], \"use_spell_slot\": 2}], \"event\": {\"event_type\": \"social\", \"description\": \"...\", \"importance\": 3}, \"game_state\": {\"current_location\": \"...\", \"notes\": \"...\"}}. Character keys: name, hp (set), hp_change, temp_hp, add_conditions, remove_conditions, use_spell_slot (level or list of levels), use_features ({\"Focus Points\": 1}; negative restores), inspiration, notes, add_items, remove_items. Everything is checked first: if any part is invalid nothing is saved and nothing is sent.")] = None,
 ) -> str:
@@ -6320,7 +6351,7 @@ def party_resolve_action(
         response_data["action_ids"] = action_ids
     if translated:
         response_data["translations"] = translated
-    image_error = _attach_party_image(server, response_data, image_path, image_base64, image_caption, image_name)
+    image_error = _attach_party_image(server, response_data, image_path, image_base64, image_caption, image_name, great_roll)
     if image_error:
         return f"Not resolved: image {image_error}."
 
@@ -6370,8 +6401,9 @@ def party_push(
     dm_notes: Annotated[str | None, Field(description="DM-only notes (not sent to players)")] = None,
     image_path: Annotated[str | None, Field(description="Optional picture to show in the players' feed: path to a PNG/JPEG/GIF/WebP on this computer (absolute, or relative to the campaign folder). Pixel art can be sent at 1x; phones scale it up crisply.")] = None,
     image_base64: Annotated[str | None, Field(description="Optional picture as base64 (or a data: URL) instead of image_path; max 5 MB.")] = None,
-    image_name: Annotated[str | None, Field(description="Name of a picture in the campaign's picture library (saved earlier with save_campaign_picture, or by an earlier send): shows it without sending the image data again. Given together with image_base64, the picture is sent and also saved under this name for next time.")] = None,
-    image_caption: Annotated[str | None, Field(description="One-line in-world caption shown under the picture.")] = None,
+    image_name: Annotated[str | None, Field(description="Name of a picture in the campaign's picture library (drawn with draw_picture, saved with save_campaign_picture, or kept by an earlier send): shows it without sending the image data again. Given together with image_base64, the picture is sent and also saved under this name for next time.")] = None,
+    image_caption: Annotated[str | None, Field(description="One-line in-world caption shown under the picture. A picture sent by name uses the caption kept with it when this is omitted.")] = None,
+    great_roll: Annotated[bool, Field(description="Show this moment's picture in the great-roll frame on the phones: for a natural 20 or a dramatic save. Needs a picture. Never for a natural 1.")] = False,
     translations: Annotated[str | None, Field(description="The same narrative in each other language a player's device is set to (see `languages.write_in` from party_pop_action / get_party_status), as a JSON object: {\"zh\": \"中文叙述\"}. A value may also be {\"narrative\": \"...\", \"image_caption\": \"...\"}. Codes: en, zh (Simplified Chinese), zh-Hant. Write each version natively, not word for word; keep names, numbers and dice results identical.")] = None,
     updates: Annotated[str | None, Field(description="State changes to save together with this message, as a JSON object, so no separate update_character / add_event / update_game_state calls are needed: {\"characters\": [{\"name\": \"Bru\", \"hp_change\": -4, \"add_conditions\": [\"prone\"], \"use_spell_slot\": 2}], \"event\": {\"event_type\": \"social\", \"description\": \"...\", \"importance\": 3}, \"game_state\": {\"current_location\": \"...\", \"notes\": \"...\"}}. Character keys: name, hp (set), hp_change, temp_hp, add_conditions, remove_conditions, use_spell_slot (level or list of levels), use_features ({\"Focus Points\": 1}; negative restores), inspiration, notes, add_items, remove_items. Everything is checked first: if any part is invalid nothing is saved and nothing is sent.")] = None,
 ) -> str:
@@ -6414,7 +6446,7 @@ def party_push(
     }
     if translated:
         record["translations"] = translated
-    image_error = _attach_party_image(server, record, image_path, image_base64, image_caption, image_name)
+    image_error = _attach_party_image(server, record, image_path, image_base64, image_caption, image_name, great_roll)
     if image_error:
         return f"Not sent: image {image_error}."
 
@@ -6805,6 +6837,53 @@ save_campaign_picture = _campaign_file_tools["save_campaign_picture"]
 backup_campaigns = _campaign_file_tools["backup_campaigns"]
 
 
+# --------------------------------------------------------------------------
+# Art pipeline: draw on the server, style kit, character references
+# --------------------------------------------------------------------------
+from .art import tools as _art_tools
+
+
+def _art_party_ready() -> str | None:
+    """Why a picture cannot be sent to the phones right now, or None."""
+    from .party.server import get_server_instance
+
+    return None if get_server_instance() is not None else "Party Mode is not running."
+
+
+def _art_send_picture(name: str, caption: str | None, translations: dict | None, great_roll: bool) -> str:
+    """Send a saved picture to the phones as a message of its own."""
+    from .party.lang import normalize as _normalize
+    from .party.server import get_server_instance
+
+    server = get_server_instance()
+    if server is None:
+        return f'Not sent: Party Mode is not running. Send it later with image_name="{name}".'
+    _touch_dm(server)
+    record = {"action_id": None, "narrative": "", "private": {}, "dm_only": ""}
+    translated = {
+        code: {"image_caption": text}
+        for language, text in (translations or {}).items()
+        if (code := _normalize(language)) and text.strip()
+    }
+    if translated:
+        record["translations"] = translated
+    error = _attach_party_image(server, record, None, None, caption, name, great_roll)
+    if error:
+        return f'Not sent: image {error}. The picture is saved; send it with image_name="{name}".'
+    response_id = server.response_queue.push(record)
+    return f"Sent to the phones (response_id: {response_id})" + (", in the great-roll frame." if great_roll else ".")
+
+
+_art_tool_set = _art_tools.register(mcp, _CurrentStorage(), _art_party_ready, _art_send_picture)
+set_art_style = _art_tool_set["set_art_style"]
+read_art_style = _art_tool_set["read_art_style"]
+draw_picture = _art_tool_set["draw_picture"]
+show_picture_in_chat = _art_tool_set["show_picture_in_chat"]
+set_character_art = _art_tool_set["set_character_art"]
+read_character_art = _art_tool_set["read_character_art"]
+contact_sheet = _art_tool_set["contact_sheet"]
+
+
 logger.debug("✅ All tools successfully registered. DM20 Protocol server running! 🎲")
 
 def main() -> None:
@@ -6973,10 +7052,18 @@ async def session_start(
 
     pictures = _campaign_files.list_pictures(campaign_dir)
     assets = _art_asset_names(campaign_dir, current.name)
+    from .art import library as _art_library, render as _art_render
+    references = _art_library.references(campaign_dir)
     out.append(
         "\n## Pictures\n"
         f"Saved pictures (show with image_name): {', '.join(pictures) or 'none'}\n"
-        f"Art source assets (read_campaign_art for the code): {', '.join(assets) or 'none'}"
+        f"Character references (read_character_art before drawing them): {', '.join(references) or 'none'}\n"
+        f"Art source assets (read_campaign_art for the code): {', '.join(assets) or 'none'}\n"
+        + (
+            "New pictures: read_art_style once, then draw_picture (one call, built on this server)."
+            if _art_render.available()
+            else "pxl is NOT installed on this server: draw new pictures in the workspace (pixel-art guide, fallback)."
+        )
     )
 
     server = get_server_instance()
