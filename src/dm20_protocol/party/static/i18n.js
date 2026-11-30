@@ -82,6 +82,16 @@
         'Know gods, rites and holy symbols.': '了解神祇、仪式与圣徽。',
         'Steady the dying, judge an illness or wound.': '稳住濒死者,判断疾病或伤势。',
         'Calm, read or guide an animal.': '安抚、理解或引导动物。',
+        // album, snapshot, great roll
+        'Album': '相册', 'No pictures yet. They gather here as the story goes.': '还没有图片。随着故事推进,它们会收集在这里。',
+        'Great roll!': '绝妙一掷!', 'Snapshot for {name}': '{name} 的快照',
+        'Draw this moment': '画下这一刻', 'Snapshot asked': '已请求快照', 'Snapshot used': '快照已用完',
+        'Once per session, ask the DM for a picture of what is happening right now.': '每次游戏可以请 DM 为此刻画一张图,仅一次。',
+        'The DM will draw it when the moment allows.': 'DM 会在合适的时候画出来。',
+        'You have used your snapshot for this session.': '本次游戏的快照已经用过了。',
+        'Ask the DM to draw this moment? You get one snapshot per session.': '请 DM 画下这一刻吗?每次游戏只有一次快照机会。',
+        'Snapshot asked. The DM will draw it when the moment allows.': '已请求快照。DM 会在合适的时候画出来。',
+        "The snapshot request didn't go through. Try again.": '快照请求没有发出去,请再试一次。',
         // combat
         'Combat ended': '战斗结束', 'Everyone acts at once.': '所有人同时行动。', 'Time’s up': '时间到',
     };

@@ -31,13 +31,13 @@ def _json_arg(raw: Any, what: str) -> Any:
 def register(
     mcp: Any,
     storage: Any,
-    party_ready: Callable[[], Optional[str]],
+    party_ready: Callable[..., Optional[str]],
     send_picture: Callable[..., str],
 ) -> dict[str, Any]:
     """Register the art tools on `mcp`. Returns them by name.
 
-    `party_ready()` returns why a picture cannot be sent right now (or None), and
-    `send_picture(name, caption, translations, great_roll)` sends a saved picture to the
+    `party_ready(snapshot_for)` returns why a picture cannot be sent right now (or None), and
+    `send_picture(name, caption, translations, great_roll, snapshot_for)` sends a saved picture to the
     phones and returns the line to report. Both come from main.py.
     """
 
@@ -150,6 +150,7 @@ def register(
         palette_variant: Annotated[str | None, Field(description="A palette-swap variant from the style kit, e.g. 'night'. Either give `base` (an existing picture or part to re-light, no code needed), or draw the un-swapped picture as the part '_<name>'.")] = None,
         base: Annotated[str | None, Field(description="With palette_variant: the existing picture or part to re-light.")] = None,
         great_roll: Annotated[bool, Field(description="With push: show it in the great-roll frame (a natural 20, a dramatic save). Never for a natural 1.")] = False,
+        snapshot_for: Annotated[str | None, Field(description="With push: the player (character name) whose snapshot request this picture answers (see `snapshot_requests` from party_collect_actions).")] = None,
     ):
         """Draw a new picture on the server in one call. You write only the new pxl code;
         the server builds it with the campaign's style kit and earlier parts, checks it,
@@ -171,9 +172,11 @@ def register(
         started = time.monotonic()
         caption_translations = None
         if push:
-            blocked = party_ready()
+            blocked = party_ready(snapshot_for)
             if blocked:
                 return f"Not drawn: push=true but {blocked} Nothing was changed."
+        elif great_roll or snapshot_for:
+            return "Not drawn: great_roll and snapshot_for are only used with push=true. Nothing was changed."
         if translations:
             try:
                 caption_translations = _json_arg(translations, "translations")
@@ -205,7 +208,7 @@ def register(
             *drawn.notes,
         ]
         if push:
-            lines.append(send_picture(name, caption, caption_translations, great_roll))
+            lines.append(send_picture(name, caption, caption_translations, great_roll, snapshot_for))
         else:
             lines.append(f'Send it with image_name="{name}" on party_push or party_resolve_action.')
         lines.append(
@@ -247,6 +250,7 @@ def register(
         crop: Annotated[str | None, Field(description="Their face in that picture as JSON [x, y, width, height] in real pixels (a square works best). It becomes the small portrait beside their lines on the phones. Omit to use the whole picture.")] = None,
         look: Annotated[str | None, Field(description="How to draw them every time, in a sentence or two: build and proportions (heights in pixels help), key features, what they carry.")] = None,
         colors: Annotated[str | None, Field(description='Which palette keys they are made of, as JSON: {"skin": "s", "robe": "b", "staff": "g"}.')] = None,
+        aliases: Annotated[str | None, Field(description='Other names their lines are written under, as a JSON list, so the portrait also shows there: the name in each other language you narrate in, and short forms. ["莫队长", "Mo"]')] = None,
         show_portrait: Annotated[bool | None, Field(description="Whether phones show the portrait beside their lines. Default: once their reference picture has been shown to the players. Set true for a player character; keep false for someone the party has not met.")] = None,
     ) -> str:
         """Keep how a character looks, so every later picture draws them the same way in
@@ -290,6 +294,14 @@ def register(
                 entry["colors"] = slots
         except (ValueError, pipeline.NotDrawn) as exc:
             return f"Not saved: {exc}. Nothing was changed."
+        if aliases is not None:
+            try:
+                names = _json_arg(aliases, "aliases") or []
+            except ValueError as exc:
+                return f"Not saved: {exc}. Nothing was changed."
+            if not isinstance(names, list) or not all(isinstance(n, str) and 0 < len(n.strip()) <= 60 for n in names):
+                return 'Not saved: aliases must be a JSON list of names, e.g. ["莫队长", "Mo"]. Nothing was changed.'
+            entry["aliases"] = [n.strip() for n in names]
         if look is not None:
             entry["look"] = look.strip()
         if show_portrait is not None:

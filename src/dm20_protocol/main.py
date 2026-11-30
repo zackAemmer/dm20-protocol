@@ -5825,6 +5825,18 @@ _WHISPER_NOTE = (
 )
 
 
+def _party_snapshot_requests(server) -> list[dict]:
+    """Players waiting for their once-per-session snapshot picture, oldest first."""
+    try:
+        return [
+            {"player": server._display_name(r["player_id"]), "asked_at": r.get("at"), **({"note": r["note"]} if r.get("note") else {})}
+            for r in server.snapshots.pending(server.session_key())
+        ]
+    except Exception as exc:
+        logger.debug("Could not read snapshot requests: %s", exc)
+        return []
+
+
 def _pop_party_actions(server, take_all: bool, private: bool | None = None) -> list[dict]:
     """Pop one pending action, or every pending action, marking each as being read.
 
@@ -5906,6 +5918,10 @@ def party_collect_actions() -> str:
     `sheets` gives every player character's current HP, AC, modifiers, save and skill
     bonuses (proficiency included), spell slots, conditions and notes, so no get_character
     call is needed to call for or resolve a roll.
+    `snapshot_requests` (only when there are any) lists players who asked from their phone
+    for a picture of this moment, once per session each. Draw it when the moment allows,
+    at most one picture per reply, and send it with `snapshot_for="<player>"`; a request
+    stays listed until then.
     """
     import json as _json
     from .party.server import get_server_instance
@@ -5920,12 +5936,16 @@ def party_collect_actions() -> str:
 
     whispers = _pop_party_actions(server, take_all=True, private=True)
     actions = _pop_party_actions(server, take_all=True, private=False)
-    return _json.dumps({
+    result = {
         "whispers": whispers,
         "actions": actions,
         "languages": _party_languages(server),
         "sheets": _party_sheets(server),
-    }, ensure_ascii=False)
+    }
+    snapshots = _party_snapshot_requests(server)
+    if snapshots:
+        result["snapshot_requests"] = snapshots
+    return _json.dumps(result, ensure_ascii=False)
 
 
 @mcp.tool
@@ -6134,7 +6154,7 @@ def _party_tts_speak(narrative: str, server) -> None:
 
 def _attach_party_image(
     server, record: dict, image_path: str | None, image_base64: str | None, caption: str | None,
-    image_name: str | None = None, great_roll: bool = False,
+    image_name: str | None = None, great_roll: bool = False, snapshot_for: str | None = None,
 ) -> str | None:
     """Store an attached image and add it to a response record. Returns an error or None.
 
@@ -6143,6 +6163,15 @@ def _attach_party_image(
     """
     if great_roll and not (image_path or image_base64 or image_name):
         return "great_roll needs a picture (image_name)"
+    snapshot_player = None
+    if snapshot_for:
+        if not (image_path or image_base64 or image_name):
+            return "snapshot_for needs a picture (image_name)"
+        snapshot_player = _resolve_party_player_id(snapshot_for) or snapshot_for
+        waiting = [r["player_id"] for r in server.snapshots.pending(server.session_key())]
+        if snapshot_player not in waiting:
+            names = ", ".join(server._display_name(pid) for pid in waiting) or "nobody"
+            return f"snapshot_for: '{snapshot_for}' has no snapshot request waiting (waiting: {names})"
     kept: dict = {}
     if image_name:
         from . import campaign_files as _files
@@ -6168,6 +6197,9 @@ def _attach_party_image(
         return str(exc)
     if great_roll:
         record["image"]["frame"] = "great"
+    if snapshot_player:
+        record["image"]["snapshot_of"] = server._display_name(snapshot_player)
+        server.snapshots.mark_drawn(server.session_key(), snapshot_player)
     if image_name:
         if not caption and isinstance(kept.get("captions"), dict):
             # The caption kept with the picture has translations too: use them where
@@ -6290,6 +6322,7 @@ def party_resolve_action(
     image_name: Annotated[str | None, Field(description="Name of a picture in the campaign's picture library (drawn with draw_picture, saved with save_campaign_picture, or kept by an earlier send): shows it without sending the image data again. Given together with image_base64, the picture is sent and also saved under this name for next time.")] = None,
     image_caption: Annotated[str | None, Field(description="One-line in-world caption shown under the picture. A picture sent by name uses the caption kept with it when this is omitted.")] = None,
     great_roll: Annotated[bool, Field(description="Show this moment's picture in the great-roll frame on the phones: for a natural 20 or a dramatic save. Needs a picture. Never for a natural 1.")] = False,
+    snapshot_for: Annotated[str | None, Field(description="The player (character name) whose snapshot request this picture answers: see `snapshot_requests` from party_collect_actions. Marks their request as drawn.")] = None,
     translations: Annotated[str | None, Field(description="The same narrative in each other language a player's device is set to (see `languages.write_in` from party_pop_action / get_party_status), as a JSON object: {\"zh\": \"中文叙述\"}. A value may also be {\"narrative\": \"...\", \"image_caption\": \"...\"}. Codes: en, zh (Simplified Chinese), zh-Hant. Write each version natively, not word for word; keep names, numbers and dice results identical.")] = None,
     updates: Annotated[str | None, Field(description="State changes to save together with this message, as a JSON object, so no separate update_character / add_event / update_game_state calls are needed: {\"characters\": [{\"name\": \"Bru\", \"hp_change\": -4, \"add_conditions\": [\"prone\"], \"use_spell_slot\": 2}], \"event\": {\"event_type\": \"social\", \"description\": \"...\", \"importance\": 3}, \"game_state\": {\"current_location\": \"...\", \"notes\": \"...\"}}. Character keys: name, hp (set), hp_change, temp_hp, add_conditions, remove_conditions, use_spell_slot (level or list of levels), use_features ({\"Focus Points\": 1}; negative restores), inspiration, notes, add_items, remove_items. Everything is checked first: if any part is invalid nothing is saved and nothing is sent.")] = None,
 ) -> str:
@@ -6351,7 +6384,7 @@ def party_resolve_action(
         response_data["action_ids"] = action_ids
     if translated:
         response_data["translations"] = translated
-    image_error = _attach_party_image(server, response_data, image_path, image_base64, image_caption, image_name, great_roll)
+    image_error = _attach_party_image(server, response_data, image_path, image_base64, image_caption, image_name, great_roll, snapshot_for)
     if image_error:
         return f"Not resolved: image {image_error}."
 
@@ -6404,6 +6437,7 @@ def party_push(
     image_name: Annotated[str | None, Field(description="Name of a picture in the campaign's picture library (drawn with draw_picture, saved with save_campaign_picture, or kept by an earlier send): shows it without sending the image data again. Given together with image_base64, the picture is sent and also saved under this name for next time.")] = None,
     image_caption: Annotated[str | None, Field(description="One-line in-world caption shown under the picture. A picture sent by name uses the caption kept with it when this is omitted.")] = None,
     great_roll: Annotated[bool, Field(description="Show this moment's picture in the great-roll frame on the phones: for a natural 20 or a dramatic save. Needs a picture. Never for a natural 1.")] = False,
+    snapshot_for: Annotated[str | None, Field(description="The player (character name) whose snapshot request this picture answers: see `snapshot_requests` from party_collect_actions. Marks their request as drawn.")] = None,
     translations: Annotated[str | None, Field(description="The same narrative in each other language a player's device is set to (see `languages.write_in` from party_pop_action / get_party_status), as a JSON object: {\"zh\": \"中文叙述\"}. A value may also be {\"narrative\": \"...\", \"image_caption\": \"...\"}. Codes: en, zh (Simplified Chinese), zh-Hant. Write each version natively, not word for word; keep names, numbers and dice results identical.")] = None,
     updates: Annotated[str | None, Field(description="State changes to save together with this message, as a JSON object, so no separate update_character / add_event / update_game_state calls are needed: {\"characters\": [{\"name\": \"Bru\", \"hp_change\": -4, \"add_conditions\": [\"prone\"], \"use_spell_slot\": 2}], \"event\": {\"event_type\": \"social\", \"description\": \"...\", \"importance\": 3}, \"game_state\": {\"current_location\": \"...\", \"notes\": \"...\"}}. Character keys: name, hp (set), hp_change, temp_hp, add_conditions, remove_conditions, use_spell_slot (level or list of levels), use_features ({\"Focus Points\": 1}; negative restores), inspiration, notes, add_items, remove_items. Everything is checked first: if any part is invalid nothing is saved and nothing is sent.")] = None,
 ) -> str:
@@ -6446,7 +6480,7 @@ def party_push(
     }
     if translated:
         record["translations"] = translated
-    image_error = _attach_party_image(server, record, image_path, image_base64, image_caption, image_name, great_roll)
+    image_error = _attach_party_image(server, record, image_path, image_base64, image_caption, image_name, great_roll, snapshot_for)
     if image_error:
         return f"Not sent: image {image_error}."
 
@@ -6843,14 +6877,25 @@ backup_campaigns = _campaign_file_tools["backup_campaigns"]
 from .art import tools as _art_tools
 
 
-def _art_party_ready() -> str | None:
+def _art_party_ready(snapshot_for: str | None = None) -> str | None:
     """Why a picture cannot be sent to the phones right now, or None."""
     from .party.server import get_server_instance
 
-    return None if get_server_instance() is not None else "Party Mode is not running."
+    server = get_server_instance()
+    if server is None:
+        return "Party Mode is not running."
+    if snapshot_for:
+        player = _resolve_party_player_id(snapshot_for) or snapshot_for
+        waiting = [r["player_id"] for r in server.snapshots.pending(server.session_key())]
+        if player not in waiting:
+            names = ", ".join(server._display_name(pid) for pid in waiting) or "nobody"
+            return f"'{snapshot_for}' has no snapshot request waiting (waiting: {names})."
+    return None
 
 
-def _art_send_picture(name: str, caption: str | None, translations: dict | None, great_roll: bool) -> str:
+def _art_send_picture(
+    name: str, caption: str | None, translations: dict | None, great_roll: bool, snapshot_for: str | None = None,
+) -> str:
     """Send a saved picture to the phones as a message of its own."""
     from .party.lang import normalize as _normalize
     from .party.server import get_server_instance
@@ -6867,11 +6912,16 @@ def _art_send_picture(name: str, caption: str | None, translations: dict | None,
     }
     if translated:
         record["translations"] = translated
-    error = _attach_party_image(server, record, None, None, caption, name, great_roll)
+    error = _attach_party_image(server, record, None, None, caption, name, great_roll, snapshot_for)
     if error:
         return f'Not sent: image {error}. The picture is saved; send it with image_name="{name}".'
     response_id = server.response_queue.push(record)
-    return f"Sent to the phones (response_id: {response_id})" + (", in the great-roll frame." if great_roll else ".")
+    return (
+        f"Sent to the phones (response_id: {response_id})"
+        + (", in the great-roll frame" if great_roll else "")
+        + (f", as {record['image']['snapshot_of']}'s snapshot" if snapshot_for else "")
+        + "."
+    )
 
 
 _art_tool_set = _art_tools.register(mcp, _CurrentStorage(), _art_party_ready, _art_send_picture)

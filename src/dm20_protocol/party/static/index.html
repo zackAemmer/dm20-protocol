@@ -166,6 +166,21 @@
                     </section>
                 </div>
             </section>
+
+            <!-- Album -->
+            <section class="tab-content" data-tab="album" aria-label="Album">
+                <div class="tab-scroll">
+                    <div class="snapshot" id="snapshot" hidden>
+                        <button class="snapshot__btn" id="snapshot-btn" type="button">
+                            <svg viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" d="M8 5l1.5-2h5L16 5h4a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zm4 3a5 5 0 1 0 0 10 5 5 0 0 0 0-10zm0 2a3 3 0 1 1 0 6 3 3 0 0 1 0-6z"/></svg>
+                            <span id="snapshot-label">Draw this moment</span>
+                        </button>
+                        <p class="snapshot__hint" id="snapshot-hint"></p>
+                    </div>
+                    <div class="album" id="album"></div>
+                    <p class="album__empty" id="album-empty" data-i18n="No pictures yet. They gather here as the story goes.">No pictures yet. They gather here as the story goes.</p>
+                </div>
+            </section>
         </div>
 
         <nav class="tab-bar" aria-label="Views">
@@ -181,6 +196,10 @@
             <button class="tab-bar__btn" data-tab="inventory" type="button">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" d="M9 4h6a2 2 0 0 1 2 2v1h2a1 1 0 0 1 1 1v11a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a1 1 0 0 1 1-1h2V6a2 2 0 0 1 2-2zm0 3h6V6H9zm-1 5v2h8v-2z"/></svg>
                 <span class="tab-bar__label" data-i18n="Bag">Bag</span>
+            </button>
+            <button class="tab-bar__btn" data-tab="album" type="button">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" d="M4 4h16a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zm1 2v9l4-4 4 4 3-3 3 3V6zm10.5 1.5a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3z"/></svg>
+                <span class="tab-bar__label" data-i18n="Album">Album</span>
             </button>
         </nav>
 
@@ -214,7 +233,7 @@
 
         <!-- Full-size picture -->
         <div class="lightbox" id="lightbox" hidden>
-            <img alt="">
+            <div class="lightbox__frame"><img alt=""></div>
             <p class="lightbox__caption"></p>
         </div>
     </div>

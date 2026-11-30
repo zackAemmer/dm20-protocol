@@ -139,6 +139,12 @@
         menu: $('#menu'),
         lightbox: $('#lightbox'),
         storyBadge: $('.tab-bar__btn[data-tab="game"] .tab-bar__badge'),
+        album: $('#album'),
+        albumEmpty: $('#album-empty'),
+        snapshot: $('#snapshot'),
+        snapshotBtn: $('#snapshot-btn'),
+        snapshotLabel: $('#snapshot-label'),
+        snapshotHint: $('#snapshot-hint'),
     };
 
 
@@ -205,6 +211,7 @@
             if (dom.storyBadge) dom.storyBadge.hidden = true;
             scrollFeedToBottom();
         }
+        if (tabName === 'album') fetchAlbum();
     }
 
     function flagStory() {
@@ -454,8 +461,8 @@
             } else if ((m = line.match(/^_([^_][\s\S]*)_$/))) {
                 out.push('<p class="story__scene">' + inlineMd(m[1]) + '</p>');
             } else if ((m = line.match(/^\*\*([^*]{1,60})\*\*\s*[:\uFF1A]\s*([\s\S]+)$/))) {
-                out.push('<p class="story__npc"><span class="story__speaker">' + escapeHtml(m[1]) +
-                    '</span>' + inlineMd(m[2]) + '</p>');
+                out.push('<p class="story__npc"><span class="story__speaker" data-speaker="' + escapeHtml(m[1]) + '">' +
+                    escapeHtml(m[1]) + '</span>' + inlineMd(m[2]) + '</p>');
             } else if ((m = line.match(CHECK_RE))) {
                 out.push('<p class="story__check">' + escapeHtml(m[1]) + '</p>');
                 if (m[3]) out.push('<p>' + inlineMd(m[3]) + '</p>');
@@ -476,14 +483,21 @@
         return out.join('');
     }
 
+    function imageUrl(image) {
+        return '/img/' + encodeURIComponent(image.file) + '?token=' + encodeURIComponent(TOKEN);
+    }
+
     function imageFigure(image) {
         if (!image || !image.file) return null;
-        var fig = el('figure', 'scene');
+        var great = image.frame === 'great';
+        var tall = image.width && image.height && image.height > image.width;
+        var fig = el('figure', 'scene' + (great ? ' scene--great' : '') + (tall ? ' scene--tall' : ''));
+        if (great) fig.appendChild(el('div', 'scene__ribbon', escapeHtml(t('Great roll!'))));
         var btn = el('button', 'scene__frame');
         btn.type = 'button';
         btn.setAttribute('aria-label', t('Open picture full size'));
         var img = document.createElement('img');
-        img.src = '/img/' + encodeURIComponent(image.file) + '?token=' + encodeURIComponent(TOKEN);
+        img.src = imageUrl(image);
         img.alt = image.caption || t('A picture from the DM');
         img.decoding = 'async';
         if (image.width && image.height) {
@@ -494,10 +508,146 @@
             if (isFeedNearBottom()) scrollFeedToBottom();
         });
         btn.appendChild(img);
-        btn.addEventListener('click', function () { openLightbox(img.src, image.caption); });
+        btn.addEventListener('click', function () { openLightbox(img.src, image.caption, great); });
         fig.appendChild(btn);
+        if (image.snapshot_of) {
+            fig.appendChild(el('div', 'scene__snapshot', escapeHtml(t('Snapshot for {name}', { name: image.snapshot_of }))));
+        }
         if (image.caption) fig.appendChild(el('figcaption', '', escapeHtml(image.caption)));
         return fig;
+    }
+
+
+    // ===== Portraits beside a character's lines =====
+
+    var portraits = {};        // lower-case speaker name -> { id, v }
+    var portraitsTimer = null;
+
+    function decoratePortraits(root) {
+        (root || dom.feed).querySelectorAll('.story__speaker[data-speaker]').forEach(function (node) {
+            var found = portraits[String(node.dataset.speaker).trim().toLowerCase()];
+            var line = node.parentNode;
+            var have = line.querySelector('.story__portrait');
+            if (!found) {
+                if (have) { have.remove(); line.classList.remove('story__npc--portrait'); }
+                return;
+            }
+            var src = '/portrait/' + found.id + '.png?v=' + encodeURIComponent(found.v) + '&token=' + encodeURIComponent(TOKEN);
+            if (have) {
+                if (have.dataset.src !== src) { have.src = src; have.dataset.src = src; }
+                return;
+            }
+            var img = document.createElement('img');
+            img.className = 'story__portrait';
+            img.alt = '';
+            img.decoding = 'async';
+            img.src = src;
+            img.dataset.src = src;
+            img.addEventListener('error', function () {
+                img.remove();
+                line.classList.remove('story__npc--portrait');
+            });
+            line.insertBefore(img, line.firstChild);
+            line.classList.add('story__npc--portrait');
+        });
+    }
+
+    function fetchPortraits() {
+        fetch(API_BASE + '/portraits?token=' + encodeURIComponent(TOKEN))
+            .then(function (r) { return r.ok ? r.json() : null; })
+            .then(function (data) {
+                if (!data || !data.portraits) return;
+                portraits = data.portraits;
+                decoratePortraits();
+            })
+            .catch(function () { /* portraits are a nicety */ });
+    }
+
+    function schedulePortraits() {
+        clearTimeout(portraitsTimer);
+        portraitsTimer = setTimeout(fetchPortraits, 600);
+    }
+
+
+    // ===== Album and snapshot =====
+
+    var snapshotState = 'none';   // none | available | pending | drawn
+    var albumTimer = null;
+
+    function renderSnapshot() {
+        if (!dom.snapshot) return;
+        dom.snapshot.hidden = snapshotState === 'none';
+        var spent = snapshotState !== 'available';
+        dom.snapshotBtn.disabled = spent;
+        dom.snapshotBtn.classList.toggle('snapshot__btn--spent', spent);
+        dom.snapshotLabel.textContent = t(snapshotState === 'available' ? 'Draw this moment'
+            : snapshotState === 'pending' ? 'Snapshot asked' : 'Snapshot used');
+        dom.snapshotHint.textContent = t(snapshotState === 'available'
+            ? 'Once per session, ask the DM for a picture of what is happening right now.'
+            : snapshotState === 'pending' ? 'The DM will draw it when the moment allows.'
+            : 'You have used your snapshot for this session.');
+    }
+
+    function renderAlbum(pictures) {
+        if (!dom.album) return;
+        dom.album.innerHTML = '';
+        dom.albumEmpty.hidden = pictures.length > 0;
+        pictures.forEach(function (image) {
+            var great = image.frame === 'great';
+            var card = el('figure', 'album__card' + (great ? ' album__card--great' : ''));
+            var btn = el('button', 'album__frame');
+            btn.type = 'button';
+            btn.setAttribute('aria-label', t('Open picture full size'));
+            var img = document.createElement('img');
+            img.src = imageUrl(image);
+            img.alt = image.caption || t('A picture from the DM');
+            img.loading = 'lazy';
+            img.decoding = 'async';
+            if (image.width && image.height) { img.width = image.width; img.height = image.height; }
+            btn.appendChild(img);
+            btn.addEventListener('click', function () { openLightbox(img.src, image.caption, great); });
+            card.appendChild(btn);
+            if (image.caption) card.appendChild(el('figcaption', '', escapeHtml(image.caption)));
+            dom.album.appendChild(card);
+        });
+    }
+
+    function fetchAlbum() {
+        fetch(API_BASE + '/album?token=' + encodeURIComponent(TOKEN))
+            .then(function (r) { return r.ok ? r.json() : null; })
+            .then(function (data) {
+                if (!data) return;
+                renderAlbum(data.pictures || []);
+                snapshotState = data.snapshot || 'none';
+                renderSnapshot();
+            })
+            .catch(function () { /* the album fills in on the next try */ });
+    }
+
+    function scheduleAlbum() {
+        clearTimeout(albumTimer);
+        albumTimer = setTimeout(fetchAlbum, 600);
+    }
+
+    function askSnapshot() {
+        if (snapshotState !== 'available') return;
+        if (!window.confirm(t('Ask the DM to draw this moment? You get one snapshot per session.'))) return;
+        dom.snapshotBtn.disabled = true;
+        fetch(API_BASE + '/snapshot', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + TOKEN },
+            body: JSON.stringify({}),
+        })
+            .then(function (r) { return r.json().catch(function () { return {}; }); })
+            .then(function (data) {
+                snapshotState = data.snapshot || snapshotState;
+                renderSnapshot();
+                if (data.success) addSystemMessage(t('Snapshot asked. The DM will draw it when the moment allows.'));
+            })
+            .catch(function () {
+                renderSnapshot();
+                addSystemMessage(t("The snapshot request didn't go through. Try again."));
+            });
     }
 
     function addNarrativeMessage(msg) {
@@ -515,7 +665,12 @@
         var fig = imageFigure(msg.image);
         if (fig) card.appendChild(fig);
         if (text.trim()) card.appendChild(el('div', 'story', renderStory(text)));
+        decoratePortraits(card);
         placeInFeed(card, msg.timestamp);
+        if (fig) {            // a new picture: the album grows, and a portrait may now be allowed
+            scheduleAlbum();
+            schedulePortraits();
+        }
         if (msg.action_id) updateActionStatus(msg.action_id, 'resolved');
         (msg.action_ids || []).forEach(function (id) { updateActionStatus(id, 'resolved'); });
     }
@@ -1419,8 +1574,9 @@
         if (lastFocus && lastFocus.focus) { try { lastFocus.focus({ preventScroll: true }); } catch (e) { /* ignore */ } }
     }
 
-    function openLightbox(src, caption) {
+    function openLightbox(src, caption, great) {
         if (!dom.lightbox) return;
+        dom.lightbox.classList.toggle('lightbox--great', !!great);
         dom.lightbox.querySelector('img').src = src;
         dom.lightbox.querySelector('img').alt = caption || 'A picture from the DM';
         dom.lightbox.querySelector('.lightbox__caption').textContent = caption || '';
@@ -1567,6 +1723,8 @@
         lastSeenTimestamp = null;
         if (dom.emptyState) dom.emptyState.hidden = false;
         wsSend({ type: 'history_request', since: '' });
+        renderSnapshot();
+        scheduleAlbum();   // captions come in the new language
     }
 
     function speechLocale() {
@@ -1943,6 +2101,7 @@
         });
         if (dom.linkChip) dom.linkChip.querySelector('.link-chip__clear').addEventListener('click', clearLink);
         if (dom.inspPill) dom.inspPill.addEventListener('click', openInspiration);
+        if (dom.snapshotBtn) dom.snapshotBtn.addEventListener('click', askSnapshot);
 
         // Jump links scroll inside the sheet, not the page
         $$('.jump-row a').forEach(function (a) {
@@ -1989,6 +2148,8 @@
         initNotifications();
         initSTT();
         fetchCharacter();  // don't wait on the socket for the sheet
+        fetchPortraits();
+        fetchAlbum();
         connect();
     }
 

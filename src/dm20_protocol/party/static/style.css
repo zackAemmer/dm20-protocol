@@ -569,6 +569,64 @@ svg { display: block; fill: currentColor; }
     text-align: center;
 }
 
+/* Great roll: the moment's picture in a gold frame. Only the frame is shared. */
+.scene--great .scene__frame {
+    border-color: var(--lantern);
+    background: var(--lantern);
+    box-shadow: 0 0 0 2px var(--ink), 0 0 0 6px var(--lantern-deep), 0 0 0 8px var(--ink);
+    margin: 8px;
+    width: calc(100% - 16px);
+    animation: great-frame 1.2s steps(2) 3;
+}
+/* A tall picture keeps to part of the width, so it fits on one screen */
+.scene--tall .scene__frame { width: 62%; margin-left: auto; margin-right: auto; }
+.scene__ribbon {
+    width: fit-content;
+    margin: 0 auto 2px;
+    padding: 2px 12px;
+    background: var(--lantern);
+    color: var(--ink);
+    font-family: var(--font-ui);
+    font-weight: 700;
+    font-size: .85rem;
+    letter-spacing: .04em;
+    border: 2px solid var(--ink);
+    border-radius: 8px;
+}
+.scene__snapshot {
+    margin-top: 6px;
+    font-family: var(--font-ui);
+    font-size: .8rem;
+    font-weight: 700;
+    color: var(--ink-soft);
+    text-align: center;
+}
+@keyframes great-frame {
+    50% { box-shadow: 0 0 0 2px var(--ink), 0 0 0 6px #ffe08a, 0 0 0 8px var(--ink); }
+}
+
+/* A small portrait beside a character's line */
+.story__npc--portrait {
+    display: grid;
+    grid-template-columns: 40px 1fr;
+    column-gap: 10px;
+    align-items: start;
+}
+.story__npc--portrait > * { grid-column: 2; }
+.story__npc--portrait > .story__portrait {
+    grid-column: 1;
+    grid-row: 1 / span 20;
+    width: 40px;
+    height: 40px;
+    object-fit: cover;
+    object-position: center top;
+    image-rendering: pixelated;
+    image-rendering: crisp-edges;
+    border: 2px solid var(--ink);
+    border-radius: 6px;
+    background: var(--parchment-2);
+}
+
 /* A whisper from the DM, for your eyes only */
 .message--private {
     background: var(--parchment-2);
@@ -1148,6 +1206,86 @@ svg { display: block; fill: currentColor; }
     font-style: italic;
     color: var(--parchment);
     text-align: center;
+}
+
+.lightbox__frame { display: contents; }
+.lightbox--great img {
+    border-color: var(--lantern);
+    box-shadow: 0 0 0 2px var(--ink), 0 0 0 6px var(--lantern-deep), 0 0 0 8px var(--ink);
+}
+
+/* ==========================================================================
+   Album
+   ========================================================================== */
+
+.album {
+    align-items: start;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+}
+.album__card { margin: 0; min-width: 0; }
+.album__frame {
+    display: block;
+    width: 100%;
+    padding: 0;
+    border: 3px solid var(--line);
+    border-radius: 6px;
+    background: var(--shadow);
+    cursor: zoom-in;
+    overflow: hidden;
+}
+.album__frame img {
+    display: block;
+    width: 100%;
+    height: auto;
+    image-rendering: pixelated;
+    image-rendering: crisp-edges;
+}
+.album__card--great .album__frame { border-color: var(--lantern); }
+.album__card figcaption {
+    margin-top: 4px;
+    font-family: var(--font-story);
+    font-style: italic;
+    font-size: .85rem;
+    line-height: 1.3;
+    color: var(--text-dim);
+    overflow-wrap: anywhere;
+}
+.album__empty {
+    margin: 32px auto;
+    max-width: 30ch;
+    text-align: center;
+    color: var(--text-dim);
+}
+.snapshot { margin-bottom: 16px; }
+.snapshot__btn {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    width: 100%;
+    min-height: var(--tap);
+    padding: 0 14px;
+    background: var(--lantern);
+    border: 2px solid var(--lantern-deep);
+    border-radius: 8px;
+    color: var(--ink);
+    font: inherit;
+    font-weight: 700;
+    cursor: pointer;
+}
+.snapshot__btn svg { width: 22px; height: 22px; fill: currentColor; flex: none; }
+.snapshot__btn--spent {
+    background: var(--night-3);
+    border-color: var(--line);
+    color: var(--text-dim);
+    cursor: default;
+}
+.snapshot__hint {
+    margin: 6px 2px 0;
+    font-size: .85rem;
+    color: var(--text-dim);
 }
 
 /* ==========================================================================

@@ -56,6 +56,7 @@ from .auth import TokenManager, detect_host_ip
 from .lang import SUPPORTED_LANGUAGES, LanguagePrefs
 from .push import PushKeys, PushSender, PushSubscriptionStore, validate_push_endpoint
 from .images import MEDIA_TYPES, resolve_image
+from .snapshots import SnapshotStore
 from .queue import ActionQueue, ResponseQueue
 
 if TYPE_CHECKING:
@@ -451,6 +452,8 @@ class PartyServer:
         # Public dice, kept so a phone that was asleep or reconnecting still gets them
         from .rolls import RollLog
         self.roll_log = RollLog(campaign_dir)
+        self.snapshots = SnapshotStore(campaign_dir)
+        self._portrait_cache: dict[str, tuple[tuple, bytes]] = {}
         self.response_queue = ResponseQueue(
             campaign_dir,
             on_push=self._on_response_pushed,
@@ -621,6 +624,10 @@ class PartyServer:
             Route("/play", self.get_play, methods=["GET"]),
             Route("/map", self.get_map, methods=["GET"]),
             Route("/img/{name}", self.get_image, methods=["GET"]),
+            Route("/album", self.get_album, methods=["GET"]),
+            Route("/portraits", self.get_portraits, methods=["GET"]),
+            Route("/portrait/{portrait_id}", self.get_portrait, methods=["GET"]),
+            Route("/snapshot", self.post_snapshot, methods=["POST"]),
             Route("/action", self.post_action, methods=["POST"]),
             Route("/action/{action_id}/status", self.get_action_status, methods=["GET"]),
             Route("/character/{player_id}", self.get_character, methods=["GET"]),
@@ -774,6 +781,121 @@ This page is for the DM to verify the server is running.</p></body></html>"""
             media_type=MEDIA_TYPES.get(path.suffix.lstrip("."), "application/octet-stream"),
             headers={"Cache-Control": "private, max-age=86400"},
         )
+
+    # ----- album, portraits, snapshot -----
+
+    def _request_player(self, request: Request) -> Optional[str]:
+        token = request.headers.get("Authorization", "").replace("Bearer ", "")
+        return self.token_manager.validate_token(token or request.query_params.get("token", ""))
+
+    def session_key(self) -> str:
+        """The campaign's current session number, as the key for per-session allowances."""
+        try:
+            state = self.storage.get_game_state()
+            return f"session-{int(getattr(state, 'current_session', 1) or 1)}"
+        except Exception:
+            return "session-1"
+
+    def snapshot_state(self, player_id: str) -> str:
+        if player_id == "OBSERVER":
+            return "none"
+        return self.snapshots.state(self.session_key(), player_id)
+
+    async def get_album(self, request: Request) -> Response:
+        """Every picture this player has been shown, newest first, in their language."""
+        player_id = self._request_player(request)
+        if not player_id:
+            return JSONResponse({"error": "Unauthorized"}, status_code=401)
+        shown = self.response_queue.get_for_player(
+            player_id, language=self.connection_manager.language_of(player_id)
+        )
+        pictures = []
+        for response in reversed(shown):
+            image = response.get("image")
+            if not isinstance(image, dict) or not image.get("file"):
+                continue
+            pictures.append({**image, "timestamp": response.get("timestamp"), "id": response.get("id")})
+        return JSONResponse(
+            {"pictures": pictures, "snapshot": self.snapshot_state(player_id)},
+            headers={"Cache-Control": "no-store"},
+        )
+
+    def _portraits(self) -> dict[str, dict]:
+        """Portrait id -> {names, picture path, crop} for the references players may see."""
+        from ..art import library
+        from ..campaign_files import pictures_dir
+
+        index = library.pictures(self.campaign_dir)
+        out: dict[str, dict] = {}
+        for character, entry in library.references(self.campaign_dir).items():
+            if not library.portrait_allowed(entry, index):
+                continue
+            path = pictures_dir(self.campaign_dir) / f"{entry.get('picture', '')}.png"
+            if not path.is_file():
+                continue
+            names = [character, *[a for a in entry.get("aliases", []) if isinstance(a, str)]]
+            portrait_id = hashlib.sha256(character.encode("utf-8")).hexdigest()[:12]
+            out[portrait_id] = {"names": names, "path": path, "crop": entry.get("crop")}
+        return out
+
+    async def get_portraits(self, request: Request) -> Response:
+        """Which speakers have a portrait: {lower-case name: {id, v}}."""
+        if not self._request_player(request):
+            return JSONResponse({"error": "Unauthorized"}, status_code=401)
+        try:
+            found = self._portraits()
+        except Exception as exc:
+            logger.warning("Could not list portraits: %s", exc)
+            found = {}
+        names: dict[str, dict] = {}
+        for portrait_id, info in found.items():
+            version = f"{int(info['path'].stat().st_mtime)}-{'-'.join(map(str, info['crop'] or []))}"
+            for name in info["names"]:
+                names[name.strip().lower()] = {"id": portrait_id, "v": version}
+        return JSONResponse({"portraits": names}, headers={"Cache-Control": "no-store"})
+
+    async def get_portrait(self, request: Request) -> Response:
+        """Serve one portrait: the reference picture cropped to the face, at 1x."""
+        if not self._request_player(request):
+            return PlainTextResponse("Invalid token", status_code=401)
+        portrait_id = request.path_params.get("portrait_id", "").removesuffix(".png")
+        try:
+            info = self._portraits().get(portrait_id)
+            if info is None:
+                return PlainTextResponse("Not found", status_code=404)
+            key = (str(info["path"]), info["path"].stat().st_mtime, tuple(info["crop"] or ()))
+            cached = self._portrait_cache.get(portrait_id)
+            if cached is None or cached[0] != key:
+                from ..art import library
+                cached = (key, library.portrait_png(info["path"], info["crop"]))
+                self._portrait_cache[portrait_id] = cached
+        except Exception as exc:
+            logger.warning("Could not make portrait %s: %s", portrait_id, exc)
+            return PlainTextResponse("Not found", status_code=404)
+        return Response(cached[1], media_type="image/png", headers={"Cache-Control": "private, max-age=86400"})
+
+    async def post_snapshot(self, request: Request) -> Response:
+        """A player asks for a picture of this moment. Once per session each."""
+        player_id = self._request_player(request)
+        if not player_id:
+            return JSONResponse({"error": "Unauthorized"}, status_code=401)
+        if player_id == "OBSERVER":
+            return JSONResponse({"error": "Observers cannot ask for a snapshot"}, status_code=403)
+        try:
+            body = await request.json()
+            note = body.get("note", "") if isinstance(body, dict) else ""
+        except Exception:
+            note = ""
+        if not isinstance(note, str):
+            note = ""
+        asked = self.snapshots.request(self.session_key(), player_id, note)
+        if asked is None:
+            return JSONResponse(
+                {"error": "Snapshot already used this session", "snapshot": self.snapshot_state(player_id)},
+                status_code=409,
+            )
+        logger.info(f"Snapshot requested by {player_id}")
+        return JSONResponse({"success": True, "snapshot": "pending"})
 
     # ----- player actions shown in the feed -----
 
