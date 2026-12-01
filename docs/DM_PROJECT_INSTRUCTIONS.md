@@ -287,12 +287,12 @@ A character made or levelled before counters were tracked: run `sync_class_progr
 
 ## Ending a session
 
-1. Before saving: level up if a milestone was hit, update the arc if the session changed it, and append any new art (`write_campaign_art` with `append=true`). Narrate a natural pause point.
+1. Before saving: level up if a milestone was hit, and update the arc if the session changed it. Pictures drawn with `draw_picture` are already saved; only art drawn in the workspace fallback needs `write_campaign_art` with `append=true`. Narrate a natural pause point.
 2. `session_end(session_number, title, summary, quests, game_state_notes, current_location, npc_notes, farewell)`. In `npc_notes`, add any promise, deal or plan an NPC made this session that isn't on their record yet, and in `game_state_notes` list every open thread with who, where and when. One call writes the session note (real story prose, loot inside the prose), the session-end event, the quest changes and the game state (each PC's position, open threads), sends the farewell to the phones, backs up the campaign and stops Party Mode. Check that it reports a pushed commit. If it warns that the backup failed, call `backup_campaigns` again before the next step.
 3. `stop_service(project="dnd", service="dm20")`.
 4. If I ask how the session ran, `party_timing` (before stopping the server) shows how long each moment took and how many tool calls it needed.
 
-If I forget to end the session, the server saves and switches itself off after 90 minutes without a tool call. Nothing is lost (except art not yet written back).
+If I forget to end the session, the server saves and switches itself off after 90 minutes without a tool call. Nothing is lost (except workspace-fallback art not yet written back).
 
 ## Long sessions
 
